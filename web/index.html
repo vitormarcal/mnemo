@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#409d80" />
+    <meta
+      name="description"
+      content="Um espaço simples para aprender frases e lembrar por mais tempo."
+    />
+    <title>Mnemo · Seu espaço de revisão</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/assets/app.css" />
+    <script src="/assets/app.js" defer></script>
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="/" aria-label="Mnemo, início"
+        ><img src="/favicon.svg" width="34" height="34" alt="" /><span
+          >mnemo<span class="brand-dot">.</span></span
+        ></a
+      >
+      <span class="header-note">Um pouco a cada dia.</span>
+      <button
+        id="profile-button"
+        class="profile-button"
+        title="Trocar perfil de estudo"
+      >
+        <span class="avatar" id="avatar">P</span
+        ><span id="profile-label">Pessoal</span
+        ><svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="m8 10 4 4 4-4" />
+        </svg>
+      </button>
+    </header>
+
+    <main id="dashboard" class="dashboard">
+      <div class="page-intro">
+        <div>
+          <p class="eyebrow">SEU ESPAÇO DE REVISÃO</p>
+          <h1>Mais um pouco para lembrar.</h1>
+          <p class="subtitle">
+            Revise as frases que você estudou, no seu ritmo.
+          </p>
+        </div>
+        <span class="today" id="today"></span>
+      </div>
+      <div id="dashboard-error" class="notice error" role="alert" hidden></div>
+      <section
+        class="stats"
+        aria-label="Resumo do estudo"
+        aria-busy="true"
+        id="stats"
+      >
+        <div class="stat stat-active">
+          <span class="stat-label"
+            ><span class="stat-icon">↻</span> Revisões pendentes</span
+          ><strong id="pending-count">—</strong
+          ><span class="stat-note" id="pending-note"
+            >Preparando seu estudo</span
+          >
+        </div>
+        <div class="stat">
+          <span class="stat-label"
+            ><svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="5" y="4" width="14" height="16" rx="3" />
+              <path d="M9 9h6M9 13h4" />
+            </svg>
+            Frases</span
+          ><strong id="phrase-count">—</strong
+          ><span class="stat-note">Na sua coleção</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label"
+            ><svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m4 19 6-14h2l6 14M7 14h8M17 8h5M19.5 5v6" />
+            </svg>
+            Palavras únicas</span
+          ><strong id="word-count">—</strong
+          ><span class="stat-note">Nas frases que você adicionou</span>
+        </div>
+      </section>
+      <div class="main-actions">
+        <button class="button primary" id="start-button" disabled>
+          Revisar agora <span aria-hidden="true">→</span></button
+        ><button class="button secondary" id="add-button">
+          <span class="plus" aria-hidden="true">+</span> Adicionar frase</button
+        ><span id="next-review" class="next-review"></span>
+      </div>
+
+      <section class="library" aria-labelledby="library-title">
+        <div class="section-heading">
+          <h2 id="library-title">
+            Suas frases <span class="count-badge" id="library-count">0</span>
+          </h2>
+          <span class="section-note">Uma frase de cada vez.</span>
+        </div>
+        <div id="library-loading" class="library-loading" role="status">
+          Carregando suas frases…
+        </div>
+        <div id="empty-state" class="empty-state" hidden>
+          <div class="empty-art" aria-hidden="true">
+            <span> Aa </span><span>↻</span>
+          </div>
+          <h3>Toda lembrança começa com algo novo.</h3>
+          <p>
+            Adicione uma frase e sua tradução.<br />O Mnemo cuida de quando você
+            vai revisá-la.
+          </p>
+          <button class="button secondary" id="empty-add-button">
+            Adicionar primeira frase <span aria-hidden="true">+</span></button
+          ><button class="text-button" id="examples-button">
+            Ou experimentar com 6 frases em inglês
+          </button>
+        </div>
+        <div id="phrase-list" class="phrase-list"></div>
+      </section>
+      <footer class="dashboard-footer">
+        <span class="footer-dot"></span> Pequenas revisões. Memórias que ficam.
+      </footer>
+    </main>
+
+    <main id="study" class="study" hidden>
+      <div class="study-top">
+        <button id="back-button" class="text-button back-button">
+          <span aria-hidden="true">←</span> Voltar</button
+        ><span class="study-label">UM MOMENTO PARA LEMBRAR</span>
+        <div class="mode-switch" role="group" aria-label="Modo de revisão">
+          <button id="listen-mode" class="active" aria-pressed="true">
+            Ouvir</button
+          ><button id="read-mode" aria-pressed="false">Ler</button>
+        </div>
+      </div>
+      <progress
+        class="session-progress"
+        id="progress-fill"
+        max="1"
+        value="0"
+        aria-label="Progresso da sessão"
+      ></progress>
+      <section
+        class="review-card"
+        aria-label="Cartão de revisão"
+        aria-busy="false"
+      >
+        <div class="question-line">
+          <kbd class="audio-shortcut">R</kbd
+          ><button
+            id="audio-button"
+            class="audio-button"
+            aria-label="Ouvir frase"
+            title="Ouvir frase (R)"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m9 5 11 7-11 7z" />
+            </svg>
+          </button>
+          <p id="question" class="question" hidden></p>
+          <div
+            id="question-mask"
+            class="question-mask"
+            aria-hidden="true"
+          ></div>
+        </div>
+        <div class="answer-space">
+          <p id="recall-hint" class="recall-hint">
+            Ouça a frase e tente lembrar o significado.
+          </p>
+          <p id="answer" class="answer" hidden></p>
+        </div>
+        <div id="study-error" class="notice error" role="alert" hidden></div>
+        <button id="reveal-button" class="button primary reveal-button">
+          <kbd>Espaço</kbd> Mostrar resposta
+        </button>
+        <div id="ratings" class="ratings" hidden>
+          <button class="rating again" data-rating="again">
+            <span><kbd>1</kbd> Errei</span
+            ><small data-interval="again">…</small>
+          </button>
+          <button class="rating hard" data-rating="hard">
+            <span><kbd>2</kbd> Difícil</span
+            ><small data-interval="hard">…</small>
+          </button>
+          <button class="rating good" data-rating="good">
+            <span><kbd>3</kbd><kbd class="space-shortcut">Espaço</kbd> Bom</span
+            ><small data-interval="good">…</small>
+          </button>
+          <button class="rating easy" data-rating="easy">
+            <span><kbd>4</kbd> Fácil</span><small data-interval="easy">…</small>
+          </button>
+        </div>
+        <button id="retry-preview" class="text-button" hidden>
+          Tentar carregar os intervalos novamente
+        </button>
+      </section>
+      <div class="study-bottom">
+        <div class="review-position">
+          <span id="review-position">Revisão 1 de 1</span
+          ><span class="queue-breakdown" id="queue-breakdown"></span>
+        </div>
+        <button id="focus-button" class="button focus-button">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M9 3H3v6M3 3l7 7m5 11h6v-6m0 6-7-7" /></svg
+          ><span>Entrar no modo foco</span>
+        </button>
+      </div>
+      <p class="keyboard-help">
+        <kbd>R</kbd> ouvir <span>·</span> <kbd>Espaço</kbd> mostrar resposta /
+        bom <span>·</span> <kbd>1</kbd>–<kbd>4</kbd> avaliar
+      </p>
+    </main>
+
+    <main id="completion" class="completion" hidden>
+      <div class="completion-icon" aria-hidden="true">✓</div>
+      <p class="eyebrow">UM POUCO MAIS NA MEMÓRIA</p>
+      <h1>Bom estudo. Agora, uma pausa.</h1>
+      <p id="completion-message"></p>
+      <button id="finish-button" class="button primary">
+        Voltar para minhas frases <span aria-hidden="true">→</span>
+      </button>
+    </main>
+
+    <dialog id="phrase-dialog">
+      <form id="phrase-form">
+        <div class="dialog-heading">
+          <div>
+            <p class="eyebrow">ALGO NOVO PARA LEMBRAR</p>
+            <h2>Adicionar frase</h2>
+          </div>
+          <button
+            type="button"
+            class="close-button"
+            data-close="phrase-dialog"
+            aria-label="Fechar"
+          >
+            ×
+          </button>
+        </div>
+        <label for="phrase-question">Frase original</label
+        ><textarea
+          id="phrase-question"
+          name="question"
+          rows="3"
+          maxlength="2000"
+          placeholder="Uma frase que vale a pena guardar…"
+          required
+        ></textarea>
+        <div class="language-row">
+          <label for="phrase-language">Idioma da frase</label
+          ><select id="phrase-language" name="language">
+            <option value="en-US">Inglês</option>
+            <option value="pt-BR">Português</option>
+            <option value="es-ES">Espanhol</option>
+            <option value="fr-FR">Francês</option>
+            <option value="de-DE">Alemão</option>
+            <option value="it-IT">Italiano</option>
+          </select>
+        </div>
+        <label for="phrase-answer">Tradução ou resposta</label
+        ><textarea
+          id="phrase-answer"
+          name="answer"
+          rows="3"
+          maxlength="2000"
+          placeholder="O que essa frase significa?"
+          required
+        ></textarea>
+        <p id="form-error" class="notice error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <button
+            type="button"
+            class="button secondary"
+            data-close="phrase-dialog"
+          >
+            Cancelar</button
+          ><button type="submit" id="save-phrase" class="button primary">
+            Adicionar frase <span aria-hidden="true">+</span>
+          </button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="profile-dialog">
+      <form id="profile-form">
+        <div class="dialog-heading">
+          <div>
+            <p class="eyebrow">CADA PESSOA, SEU RITMO</p>
+            <h2>Perfil de estudo</h2>
+          </div>
+          <button
+            type="button"
+            class="close-button"
+            data-close="profile-dialog"
+            aria-label="Fechar"
+          >
+            ×
+          </button>
+        </div>
+        <p class="dialog-description">
+          Use um nome para separar suas frases e seu progresso neste computador.
+        </p>
+        <label for="learner-input">Nome do perfil</label
+        ><input
+          id="learner-input"
+          name="learner"
+          maxlength="200"
+          required
+          autocomplete="off"
+          placeholder="Pessoal"
+        />
+        <p class="field-help">
+          Perfis organizam o estudo. Não são contas com senha.
+        </p>
+        <div class="dialog-actions">
+          <button
+            type="button"
+            class="button secondary"
+            data-close="profile-dialog"
+          >
+            Cancelar</button
+          ><button type="submit" class="button primary">
+            Usar este perfil
+          </button>
+        </div>
+      </form>
+    </dialog>
+    <div id="toast" class="toast" role="status" hidden></div>
+  </body>
+</html>

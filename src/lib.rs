@@ -4,6 +4,7 @@ pub mod domain;
 pub mod error;
 pub mod infrastructure;
 pub mod models;
+pub mod web;
 
 use axum::{
     Json, Router,
@@ -100,6 +101,7 @@ pub fn router(state: AppState) -> Router {
         .method_not_allowed_fallback(method_not_allowed)
         .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
     Router::new()
+        .merge(web::routes())
         .route(
             "/health",
             get(|| async { Json(serde_json::json!({"status":"ok"})) }),

@@ -1,6 +1,7 @@
 # Mnemo
 
-API de repetição espaçada em Rust, com Axum, PostgreSQL, SQLx e FSRS-7.
+API de repetição espaçada em Rust, com Axum, PostgreSQL, SQLx e FSRS-7,
+acompanhada de uma interface web local.
 O primeiro fluxo permite cadastrar conteúdo, vincular alunos, consultar a fila,
 simular intervalos e registrar revisões de forma transacional.
 
@@ -24,6 +25,37 @@ O mise carrega `.env` automaticamente. Esse arquivo fica fora do controle de ver
 mise run db:up
 mise run dev
 ```
+
+Abra **http://127.0.0.1:3000** para usar a interface. Ela inclui resumo com
+contagens reais, cadastro de frases, perfis de estudo, modo foco e avaliação com
+os intervalos calculados pelo FSRS. Em um perfil vazio, você pode adicionar suas
+frases ou escolher carregar seis exemplos em inglês. Os exemplos são opcionais
+e não são inseridos automaticamente.
+
+Na revisão, **Ouvir** esconde o texto até a resposta ser revelada; **Ler** mostra
+a frase original. O áudio usa a síntese de voz do navegador, no idioma cadastrado
+na frase. A disponibilidade e a qualidade dependem das vozes instaladas; se o
+áudio falhar, a interface permite continuar no modo leitura.
+
+Atalhos: `R` reproduz a frase; `Espaço` revela a resposta e depois avalia como
+"Bom"; `1` a `4` escolhem a avaliação. `Esc` sai do foco e depois retorna ao
+resumo. As revisões são persistidas imediatamente. A fila de uma sessão contém
+até 100 inscrições vencidas; se houver mais, inicie outra sessão ao terminar.
+
+O perfil inicial é `pessoal`. O seletor no cabeçalho permite usar o identificador
+de outro aluno, inclusive um já utilizado pela API. A escolha fica no navegador;
+o conteúdo e o progresso ficam no PostgreSQL. Perfis não são contas com senha.
+Os contadores de palavras consideram as palavras distintas do campo `question`,
+sem distinguir maiúsculas/minúsculas. A lista do resumo se atualiza a cada 30
+segundos enquanto estiver visível.
+
+A interface é servida pelo Rust com HTML, CSS e JavaScript incorporados ao
+binário, sem etapa de build de frontend. Alterações em `web/` exigem recompilar
+ou reiniciar `mise run dev`. As rotas locais `/web-api` usam a mesma camada de
+aplicação da API e **não expõem `MNEMO_API_KEY` ao navegador**. Elas aceitam apenas
+conexões de loopback com host local e cabeçalho específico, rejeitando origens
+externas. Esta interface destina-se ao uso neste computador; acesso remoto
+autenticado precisará de uma implementação própria antes de ser habilitado.
 
 O banco usa a porta local `54329`, um volume persistente chamado
 `mnemo-postgres-data` e credenciais apenas para desenvolvimento. A API escuta em
@@ -163,6 +195,8 @@ em UTC. Um dia significa 24 horas; ainda não há calendário de estudo por fuso
 - `src/application.rs`: transação de revisão, idempotência e concorrência.
 - `src/domain.rs`: contrato `Scheduler`, adaptador FSRS e política de agendamento.
 - `src/infrastructure.rs`: consultas de estado e política no PostgreSQL.
+- `src/web.rs`: interface local e endpoints para o navegador.
+- `web/`: HTML, CSS e JavaScript da interface, sem dependências externas.
 - `migrations/`: esquema e índices.
 - `tests/api.rs`: testes com banco real, incluindo concorrência.
 
@@ -179,7 +213,7 @@ tem acesso administrativo aos dados.
 Ficam para versões posteriores: limites diários e priorização de novos itens,
 suspensão, decks, desfazer revisão, sincronização offline, parâmetros treinados
 por aluno, importação do Anki e autenticação multiaplicação. A API atual permite
-revisões antecipadas. Não há interface gráfica.
+revisões antecipadas.
 
 Dependência do motor: [fsrs-rs](https://github.com/open-spaced-repetition/fsrs-rs),
 licenciada sob BSD-3-Clause. A licença do próprio Mnemo ainda precisa ser escolhida.

@@ -10,6 +10,170 @@ use tower::ServiceExt;
 
 const KEY: &str = "integration-test-key-32-characters-long";
 
+async fn web_call(
+    app: &Router,
+    method: &str,
+    path: &str,
+    body: Value,
+    key: Option<&str>,
+) -> (StatusCode, Value) {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("host", "127.0.0.1:3000")
+        .header("origin", "http://127.0.0.1:3000")
+        .header("x-mnemo-client", "web")
+        .header("content-type", "application/json")
+        .extension(axum::extract::ConnectInfo(
+            "127.0.0.1:12345".parse::<std::net::SocketAddr>().unwrap(),
+        ));
+    if let Some(key) = key {
+        builder = builder.header("idempotency-key", key);
+    }
+    let response = app
+        .clone()
+        .oneshot(builder.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    (status, serde_json::from_slice(&body).unwrap())
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires TEST_DATABASE_URL; run mise run test:integration"]
+async fn browser_phrase_creation_dashboard_and_review_share_api_progress(pool: PgPool) {
+    let app = app(pool);
+    let (status, phrase) = web_call(
+        &app,
+        "POST",
+        "/web-api/learners/alice/phrases",
+        json!({"question":"Hello world, hello!","answer":"Olá mundo!","language":"en-US"}),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{phrase}");
+    let (_, dashboard) = web_call(
+        &app,
+        "GET",
+        "/web-api/learners/alice/dashboard",
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(dashboard["pending"], 1);
+    assert_eq!(dashboard["phrases"], 1);
+    assert_eq!(dashboard["unique_words"], 2);
+    let (_, queue) = web_call(
+        &app,
+        "GET",
+        "/web-api/learners/alice/queue",
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(queue.as_array().unwrap().len(), 1);
+    let id = phrase["enrollment"]["id"].as_str().unwrap();
+    let path = format!("/web-api/learners/alice/enrollments/{id}");
+    let (status, preview) =
+        web_call(&app, "POST", &format!("{path}/preview"), Value::Null, None).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["choices"].as_array().unwrap().len(), 4);
+    let (status, result) = web_call(
+        &app,
+        "POST",
+        &format!("{path}/reviews"),
+        json!({"rating":"good","expected_version":0}),
+        Some("browser-review"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    let (_, api_state) = call(
+        &app,
+        "GET",
+        &format!("/v1/enrollments/{id}"),
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(api_state["version"], 1);
+    let (_, dashboard) = web_call(
+        &app,
+        "GET",
+        "/web-api/learners/alice/dashboard",
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(dashboard["pending"], 0);
+    assert!(dashboard["next_review_at"].is_string());
+    let (_, bob) = web_call(
+        &app,
+        "GET",
+        "/web-api/learners/bob/dashboard",
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(bob["phrases"], 0);
+    let (status, _) = web_call(
+        &app,
+        "POST",
+        &format!("/web-api/learners/bob/enrollments/{id}/preview"),
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires TEST_DATABASE_URL; run mise run test:integration"]
+async fn browser_examples_are_repeatable_and_invalid_phrase_is_atomic(pool: PgPool) {
+    let app = app(pool.clone());
+    let (status, _) = web_call(
+        &app,
+        "POST",
+        "/web-api/learners/alice/phrases",
+        json!({"question":" ","answer":"Olá","language":"en-US"}),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM items")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+    for _ in 0..2 {
+        let (status, _) = web_call(
+            &app,
+            "POST",
+            "/web-api/learners/alice/examples",
+            Value::Null,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let (_, dashboard) = web_call(
+        &app,
+        "GET",
+        "/web-api/learners/alice/dashboard",
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(dashboard["phrases"], 6);
+    assert_eq!(dashboard["pending"], 6);
+    assert!(dashboard["unique_words"].as_i64().unwrap() > 10);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM items")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 6);
+}
+
 fn app(pool: PgPool) -> Router {
     router(AppState::new(pool, KEY).unwrap())
 }
