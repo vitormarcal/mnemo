@@ -1,0 +1,703 @@
+"""JSON-lines adapter. All collections are accessed on this single thread.
+
+Scheduling is delegated to anki.collection.Collection and its Rust backend.
+No scheduling formulas or queue selection rules are implemented here.
+"""
+
+from __future__ import annotations
+
+import base64
+import contextlib
+import fcntl
+import hashlib
+import html
+import importlib.metadata
+import json
+import os
+import re
+import sqlite3
+import sys
+import time
+import traceback
+import unicodedata
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+from urllib.parse import quote
+
+from anki.collection import Collection
+from anki.errors import NotFoundError
+from anki.scheduler.v3 import SchedulingStates
+
+VERSION = importlib.metadata.version("anki")
+ENGINE = f"anki/{VERSION};scheduler=classic"
+RATINGS = {"again": 0, "hard": 1, "good": 2, "easy": 3}
+MAX_AUDIO = 10 * 1024 * 1024
+ROOT_DECK = "Mnemo"
+
+
+class Error(Exception):
+    def __init__(self, status: int, code: str, message: str):
+        self.status, self.code, self.message = status, code, message
+        super().__init__(message)
+
+
+def valid_text(value, label, maximum=200, multiline=False):
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or len(value) > maximum
+        or any(ord(c) < 32 and not (multiline and c in "\n\r\t") for c in value)
+    ):
+        raise Error(422, "validation_error", f"Invalid {label}")
+    return value.strip()
+
+
+def timestamp(seconds=None):
+    return datetime.fromtimestamp(
+        time.time() if seconds is None else seconds, UTC
+    ).isoformat()
+
+
+def phrase_key(value):
+    return " ".join(unicodedata.normalize("NFC", value).split()).casefold()
+
+
+def native_id(value):
+    if not isinstance(value, (str, int)) or not re.fullmatch(
+        r"[1-9][0-9]{0,18}", str(value)
+    ):
+        raise Error(404, "not_found", "Resource not found")
+    return int(value)
+
+
+def audio_bytes(encoded, mime):
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except (ValueError, TypeError):
+        raise Error(422, "invalid_audio", "Invalid audio encoding") from None
+    if not 0 < len(data) <= MAX_AUDIO:
+        raise Error(413, "audio_too_large", "Audio must contain 1 byte to 10 MiB")
+    extensions = {
+        "audio/mpeg": "mp3",
+        "audio/wav": "wav",
+        "audio/ogg": "ogg",
+        "audio/flac": "flac",
+        "audio/webm": "webm",
+        "audio/mp4": "m4a",
+    }
+    if mime not in extensions:
+        raise Error(422, "invalid_audio", "Unsupported audio format")
+    return data, extensions[mime]
+
+
+class Profile:
+    def __init__(self, root: Path, learner: str):
+        self.learner = learner
+        folder = root / hashlib.sha256(learner.encode()).hexdigest()
+        folder.mkdir(parents=True, exist_ok=True)
+        fresh = not (folder / "collection.anki2").exists()
+        self.col = Collection(str(folder / "collection.anki2"))
+        # This sidecar only stores transport idempotency and preview tokens.
+        # Anki remains the sole owner of cards, queues, media and review history.
+        self.meta = sqlite3.connect(folder / "mnemo.sqlite3", isolation_level=None)
+        self.meta.row_factory = sqlite3.Row
+        self.meta.executescript("""
+            PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS previews (
+                token TEXT PRIMARY KEY, card_id INTEGER NOT NULL, version INTEGER NOT NULL,
+                deck_id INTEGER NOT NULL, states BLOB NOT NULL, created REAL NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS requests (
+                key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, card_id INTEGER NOT NULL,
+                version INTEGER NOT NULL, previous_log INTEGER NOT NULL,
+                rating TEXT NOT NULL, interval_seconds INTEGER NOT NULL,
+                response TEXT
+            );
+        """)
+        if fresh:
+            self.col.set_config("fsrs", False)
+            model = self.col.models.new("Mnemo Phrase")
+            for name in ("Question", "Answer", "Audio", "ExternalId"):
+                self.col.models.add_field(model, self.col.models.new_field(name))
+            template = self.col.models.new_template("Phrase")
+            template["qfmt"] = "{{Audio}}<br>{{Question}}"
+            template["afmt"] = "{{FrontSide}}<hr id=answer>{{Answer}}"
+            self.col.models.add_template(model, template)
+            self.col.models.add(model)
+            (folder / "profile.json").write_text(
+                json.dumps({"learner_id": learner}, ensure_ascii=False)
+            )
+        self.root_deck = self.col.decks.id(ROOT_DECK)
+        self.default_deck = self.col.decks.id(ROOT_DECK + "::Geral")
+        self.model = self.col.models.by_name("Mnemo Phrase")
+        self.recover_pending()
+
+    def close(self):
+        self.col.close()
+        self.meta.close()
+
+    def deck(self, deck_id=None):
+        if deck_id in (None, ""):
+            return self.root_deck
+        deck = self.col.decks.get(native_id(deck_id), default=False)
+        if not deck or not (
+            deck["name"] == ROOT_DECK or deck["name"].startswith(ROOT_DECK + "::")
+        ):
+            raise Error(404, "not_found", "Deck not found")
+        return deck["id"]
+
+    def select(self, deck_id=None):
+        selected = self.deck(deck_id)
+        if self.col.decks.get_current_id() != selected:
+            self.col.decks.set_current(selected)
+        return selected
+
+    def decks(self):
+        prefix = ROOT_DECK + "::"
+        return [
+            {"id": str(d.id), "name": d.name[len(prefix) :]}
+            for d in self.col.decks.all_names_and_ids()
+            if d.name.startswith(prefix)
+        ]
+
+    def create_deck(self, name):
+        name = valid_text(name, "deck name", 80)
+        if any(not part.strip() for part in name.split("::")):
+            raise Error(422, "validation_error", "Invalid deck name")
+        full = ROOT_DECK + "::" + name
+        if self.col.decks.by_name(full):
+            raise Error(409, "conflict", "Deck already exists")
+        did = self.col.decks.id(full)
+        return {"id": str(did), "name": name}
+
+    def get_card(self, card_id):
+        try:
+            card = self.col.get_card(native_id(card_id))
+            self.deck(card.did)
+            return card
+        except Error:
+            raise
+        except (NotFoundError, ValueError, TypeError, OverflowError):
+            raise Error(404, "not_found", "Card not found") from None
+
+    def get_note(self, note_id):
+        try:
+            note = self.col.get_note(native_id(note_id))
+            if note.mid != self.model["id"]:
+                raise ValueError("foreign note type")
+            return note
+        except (NotFoundError, ValueError, Error):
+            raise Error(404, "not_found", "Note not found") from None
+
+    def card_data(self, card):
+        stage = {0: "new", 1: "learning", 2: "review", 3: "relearning"}[card.type]
+        if card.queue in (1, 4):
+            due = card.due
+        elif card.queue in (2, 3):
+            # Display only. The native scheduler owns eligibility and day boundaries.
+            due = (
+                self.col.sched.day_cutoff
+                + (card.due - self.col.sched.today - 1) * 86400
+            )
+        else:
+            due = time.time()
+        return {
+            "id": str(card.id),
+            "note_id": str(card.nid),
+            "deck_id": str(card.did),
+            "version": card.reps,
+            "state": stage,
+            "suspended": card.queue == -1,
+            "next_review_at": timestamp(due),
+            "interval_days": card.ivl,
+            "ease_factor": card.factor / 1000,
+            "lapses": card.lapses,
+        }
+
+    def note_data(self, note):
+        audio = self.audio_name(note)
+        return {
+            "id": str(note.id),
+            "content": {
+                "question": html.unescape(note["Question"]),
+                "answer": html.unescape(note["Answer"]),
+                "audio_url": f"/v1/learners/{quote(self.learner, safe='')}/notes/{note.id}/audio"
+                if audio
+                else None,
+            },
+            "external_id": html.unescape(note["ExternalId"]) or None,
+        }
+
+    def phrase(self, card):
+        return {"card": self.card_data(card), "note": self.note_data(card.note())}
+
+    def native_queue(self, deck_id=None, limit=100):
+        self.select(deck_id)
+        return self.col.sched.get_queued_cards(fetch_limit=limit)
+
+    def queue(self, deck_id=None, limit=100):
+        native = self.native_queue(deck_id, limit)
+        return {
+            "items": [self.phrase(self.col.get_card(c.card.id)) for c in native.cards],
+            "counts": {
+                "new": native.new_count,
+                "learning": native.learning_count,
+                "review": native.review_count,
+            },
+            "engine": ENGINE,
+        }
+
+    def dashboard(self, deck_id=None):
+        selected = self.select(deck_id)
+        ids = self.col.decks.cids(selected, children=True)
+        items = [self.phrase(self.get_card(cid)) for cid in ids]
+        native = self.native_queue(deck_id, 1)
+        words = {
+            word.casefold()
+            for phrase in items
+            for word in re.findall(
+                r"\w+(?:['’]\w+)*", phrase["note"]["content"]["question"]
+            )
+        }
+        future = [
+            p["card"]["next_review_at"]
+            for p in items
+            if p["card"]["state"] != "new" and p["card"]["next_review_at"] > timestamp()
+        ]
+        return {
+            "pending": native.new_count + native.learning_count + native.review_count,
+            "phrases": len(items),
+            "unique_words": len(words),
+            "next_review_at": min(future, default=None),
+            "items": sorted(items, key=lambda p: int(p["note"]["id"]), reverse=True),
+            "decks": self.decks(),
+            "engine": ENGINE,
+        }
+
+    def create_phrase(
+        self, question, answer, deck_id=None, audio=None, external_id=None
+    ):
+        question = valid_text(question, "question", 2000, multiline=True)
+        answer = valid_text(answer, "answer", 2000, multiline=True)
+        if self.check_phrase(question)["exists"]:
+            # Check all decks before writing either a note or a media file.
+            raise Error(
+                409, "duplicate_phrase", "Phrase already exists in this profile"
+            )
+        did = self.deck(deck_id) if deck_id else self.default_deck
+        if did == self.root_deck:
+            did = self.default_deck
+        if external_id:
+            external_id = valid_text(external_id, "external_id")
+            if any(
+                self.col.get_note(n)["ExternalId"] == html.escape(external_id)
+                for n in self.col.find_notes(f"mid:{self.model['id']}")
+            ):
+                raise Error(409, "conflict", "External ID already exists")
+        filename = None
+        try:
+            if audio:
+                data, extension = audio_bytes(audio["data"], audio["content_type"])
+                filename = self.col.media.write_data(
+                    f"mnemo-{uuid.uuid4()}.{extension}", data
+                )
+            note = self.col.new_note(self.model)
+            note["Question"], note["Answer"] = (
+                html.escape(question),
+                html.escape(answer),
+            )
+            note["ExternalId"] = html.escape(external_id or "")
+            note["Audio"] = f"[sound:{filename}]" if filename else ""
+            self.col.add_note(note, did)
+        except Exception:
+            if filename:
+                self.col.media.trash_files([filename])
+            raise
+        return self.phrase(self.get_card(note.card_ids()[0]))
+
+    def check_phrase(self, question):
+        missing = {"exists": False, "note_id": None, "card_id": None, "deck_name": None}
+        if isinstance(question, str) and not question.strip():
+            return missing
+        key = phrase_key(valid_text(question, "question", 2000, multiline=True))
+        for note_id in self.col.find_notes(f"mid:{self.model['id']}"):
+            note = self.col.get_note(note_id)
+            if phrase_key(html.unescape(note["Question"])) == key:
+                card = self.get_card(note.card_ids()[0])
+                return {
+                    "exists": True,
+                    "note_id": str(note_id),
+                    "card_id": str(card.id),
+                    "deck_name": self.col.decks.name(card.did).removeprefix(
+                        ROOT_DECK + "::"
+                    ),
+                }
+        return missing
+
+    def audio_name(self, note):
+        match = re.fullmatch(
+            r"\[sound:(mnemo-[0-9a-f-]+\.(?:mp3|wav|ogg|flac|webm|m4a))\]",
+            note["Audio"],
+        )
+        return match.group(1) if match else None
+
+    def audio(self, note_id):
+        filename = self.audio_name(self.get_note(note_id))
+        if not filename:
+            raise Error(404, "not_found", "Audio not found")
+        path = Path(self.col.media.dir()) / filename
+        if not path.is_file():
+            raise Error(404, "not_found", "Audio file not found")
+        types = {
+            "mp3": "audio/mpeg",
+            "wav": "audio/wav",
+            "ogg": "audio/ogg",
+            "flac": "audio/flac",
+            "webm": "audio/webm",
+            "m4a": "audio/mp4",
+        }
+        return {
+            "data": base64.b64encode(path.read_bytes()).decode(),
+            "content_type": types[path.suffix[1:]],
+        }
+
+    def preview(self, card_id, deck_id=None):
+        selected = self.select(deck_id)
+        card = self.get_card(card_id)
+        queue = self.native_queue(deck_id, 1000)
+        queued = next(
+            (entry for entry in queue.cards if entry.card.id == card.id), None
+        )
+        if queued is None:
+            raise Error(409, "not_eligible", "Card is not in the current Anki queue")
+        states = queued.states
+        token = str(uuid.uuid4())
+        self.meta.execute("DELETE FROM previews WHERE created<?", (time.time() - 900,))
+        self.meta.execute(
+            "INSERT INTO previews VALUES (?,?,?,?,?,?)",
+            (
+                token,
+                card.id,
+                card.reps,
+                selected,
+                states.SerializeToString(),
+                time.time(),
+            ),
+        )
+        labels = self.col.sched.describe_next_states(states)
+        return {
+            "card_id": str(card.id),
+            "version": card.reps,
+            "review_token": token,
+            "engine": ENGINE,
+            "choices": [
+                {
+                    "rating": name,
+                    "label": re.sub("[\u2066-\u2069]", "", labels[index]),
+                    "interval_seconds": self.col.sched._interval_for_state(
+                        getattr(states, name)
+                    ),
+                }
+                for name, index in RATINGS.items()
+            ],
+        }
+
+    def review_result(self, row):
+        card = self.get_card(row["card_id"])
+        log = self.col.db.first(
+            "SELECT id,ease,ivl FROM revlog WHERE cid=? AND id>? ORDER BY id LIMIT 1",
+            card.id,
+            row["previous_log"],
+        )
+        if (
+            not log
+            or log[1] != RATINGS[row["rating"]] + 1
+            or card.reps != row["version"] + 1
+        ):
+            raise Error(409, "recovery_conflict", "Review recovery requires inspection")
+        return {
+            "review_id": str(log[0]),
+            "card_id": str(card.id),
+            "version": card.reps,
+            "reviewed_at": timestamp(log[0] / 1000),
+            "interval_seconds": row["interval_seconds"],
+            "engine": ENGINE,
+            "card": self.card_data(card),
+        }
+
+    def recover_pending(self):
+        for row in self.meta.execute(
+            "SELECT * FROM requests WHERE response IS NULL"
+        ).fetchall():
+            card = self.get_card(row["card_id"])
+            if card.reps == row["version"]:
+                # Anki did not commit an answer. Release the unused key so a
+                # fresh preview can be used; no later request can overtake it.
+                self.meta.execute("DELETE FROM requests WHERE key=?", (row["key"],))
+                continue
+            result = self.review_result(row)
+            self.meta.execute(
+                "UPDATE requests SET response=? WHERE key=?",
+                (json.dumps(result), row["key"]),
+            )
+
+    def review(self, card_id, rating, expected_version, review_token, key):
+        card_id = native_id(card_id)
+        if (
+            rating not in RATINGS
+            or not isinstance(expected_version, int)
+            or isinstance(expected_version, bool)
+            or expected_version < 0
+        ):
+            raise Error(422, "validation_error", "Invalid review rating or version")
+        key = valid_text(key, "Idempotency-Key")
+        fingerprint = json.dumps(
+            [card_id, rating, expected_version, review_token], separators=(",", ":")
+        )
+        existing = self.meta.execute(
+            "SELECT * FROM requests WHERE key=?", (key,)
+        ).fetchone()
+        if existing:
+            if existing["fingerprint"] != fingerprint:
+                raise Error(
+                    409, "conflict", "Idempotency key was used for a different request"
+                )
+            if existing["response"]:
+                return json.loads(existing["response"])
+            self.recover_pending()
+            existing = self.meta.execute(
+                "SELECT * FROM requests WHERE key=?", (key,)
+            ).fetchone()
+            if existing["response"]:
+                return json.loads(existing["response"])
+        card = self.get_card(card_id)
+        if card.reps != expected_version:
+            raise Error(409, "conflict", "Card changed; request a fresh preview")
+        token = self.meta.execute(
+            "SELECT * FROM previews WHERE token=?", (review_token,)
+        ).fetchone()
+        if (
+            not token
+            or token["card_id"] != card.id
+            or token["version"] != card.reps
+            or token["created"] < time.time() - 900
+        ):
+            raise Error(
+                409, "invalid_preview", "Request a fresh preview before answering"
+            )
+        self.select(token["deck_id"])
+        states = SchedulingStates.FromString(token["states"])
+        seconds = self.col.sched._interval_for_state(getattr(states, rating))
+        previous_log = self.col.db.scalar(
+            "SELECT coalesce(max(id),0) FROM revlog WHERE cid=?", card.id
+        )
+        if not existing:
+            # Commit intent BEFORE calling Anki. On restart, inspect the native
+            # revlog to recover a committed answer instead of applying it twice.
+            self.meta.execute(
+                "INSERT INTO requests VALUES (?,?,?,?,?,?,?,NULL)",
+                (key, fingerprint, card.id, card.reps, previous_log, rating, seconds),
+            )
+        card.timer_started = token["created"]
+        answer = self.col.sched.build_answer(
+            card=card, states=states, rating=RATINGS[rating]
+        )
+        self.col.sched.answer_card(answer)
+        row = self.meta.execute("SELECT * FROM requests WHERE key=?", (key,)).fetchone()
+        result = self.review_result(row)
+        self.meta.execute(
+            "UPDATE requests SET response=? WHERE key=?", (json.dumps(result), key)
+        )
+        self.meta.execute("DELETE FROM previews WHERE card_id=?", (card.id,))
+        return result
+
+    def history(self, card_id, after=0, limit=50):
+        card = self.get_card(card_id)
+        rows = self.col.db.all(
+            "SELECT id,ease,ivl,lastIvl,factor,time,type FROM revlog WHERE cid=? AND id>? ORDER BY id LIMIT ?",
+            card.id,
+            after,
+            limit + 1,
+        )
+        items = [
+            {
+                "id": str(r[0]),
+                "rating": list(RATINGS)[r[1] - 1] if 1 <= r[1] <= 4 else "manual",
+                "interval": r[2],
+                "previous_interval": r[3],
+                "ease_factor": r[4] / 1000,
+                "duration_ms": r[5],
+                "review_type": r[6],
+            }
+            for r in rows[:limit]
+        ]
+        return {
+            "items": items,
+            "next_cursor": str(rows[limit - 1][0]) if len(rows) > limit else None,
+        }
+
+    def dispatch(self, operation, args):
+        self.recover_pending()
+        if operation == "decks":
+            return self.decks()
+        if operation == "create_deck":
+            return self.create_deck(args["name"])
+        if operation == "dashboard":
+            return self.dashboard(args.get("deck_id"))
+        if operation == "queue":
+            return self.queue(args.get("deck_id"), args.get("limit", 100))
+        if operation == "create_phrase":
+            return self.create_phrase(**args)
+        if operation == "check_phrase":
+            return self.check_phrase(args["question"])
+        if operation == "card":
+            return self.card_data(self.get_card(args["card_id"]))
+        if operation == "note":
+            return self.note_data(self.get_note(args["note_id"]))
+        if operation == "preview":
+            return self.preview(**args)
+        if operation == "review":
+            return self.review(**args)
+        if operation == "history":
+            return self.history(**args)
+        if operation == "audio":
+            return self.audio(args["note_id"])
+        if operation == "move_card":
+            card = self.get_card(args["card_id"])
+            did = self.deck(args.get("deck_id"))
+            self.col.set_deck(
+                [card.id], self.default_deck if did == self.root_deck else did
+            )
+            self.meta.execute("DELETE FROM previews WHERE card_id=?", (card.id,))
+            return self.card_data(self.get_card(card.id))
+        if operation == "examples":
+            examples = [
+                (
+                    "After he had traveled for some time,",
+                    "Depois que ele tinha viajado por algum tempo,",
+                ),
+                ("There's no place like home.", "Não há lugar como o nosso lar."),
+                (
+                    "I look forward to hearing from you.",
+                    "Estou ansioso para receber notícias suas.",
+                ),
+                (
+                    "She learns something new every day.",
+                    "Ela aprende algo novo todos os dias.",
+                ),
+                (
+                    "Take your time. There is no need to rush.",
+                    "Vá com calma. Não precisa ter pressa.",
+                ),
+                (
+                    "A little progress each day adds up.",
+                    "Um pequeno progresso a cada dia faz a diferença.",
+                ),
+            ]
+            for index, (question, answer) in enumerate(examples):
+                try:
+                    self.create_phrase(
+                        question,
+                        answer,
+                        args.get("deck_id"),
+                        external_id=f"mnemo-example:{self.deck(args.get('deck_id'))}:{index}",
+                    )
+                except Error as error:
+                    if error.status != 409:
+                        raise
+            return {"added": True}
+        raise Error(404, "unknown_operation", "Unknown backend operation")
+
+
+class Backend:
+    def __init__(self, root):
+        self.root = Path(root).resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.profiles = {}
+        self.lock = (self.root / ".lock").open("a+b")
+        try:
+            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            self.lock.close()
+            raise Error(
+                503,
+                "backend_in_use",
+                "This data directory is already open in another Mnemo process",
+            ) from None
+        self.closed = False
+
+    def close(self):
+        if self.closed:
+            return
+        for profile in self.profiles.values():
+            profile.close()
+        self.profiles.clear()
+        fcntl.flock(self.lock, fcntl.LOCK_UN)
+        self.lock.close()
+        self.closed = True
+
+    def call(self, operation, learner, args):
+        if operation == "shutdown":
+            self.close()
+            return {"status": "closed"}
+        if self.closed:
+            raise Error(503, "backend_closed", "Backend has closed")
+        if operation == "health":
+            return {"status": "ready", "engine": ENGINE, "anki_version": VERSION}
+        learner = valid_text(learner, "learner_id")
+        if learner not in self.profiles:
+            if len(self.profiles) >= 8:
+                oldest = next(iter(self.profiles))
+                self.profiles.pop(oldest).close()
+            self.profiles[learner] = Profile(self.root, learner)
+        return self.profiles[learner].dispatch(operation, args)
+
+
+def main():
+    if hasattr(time, "tzset"):
+        time.tzset()
+    backend = Backend(os.environ["MNEMO_DATA_DIR"])
+    try:
+        for line in sys.stdin:
+            request_id = None
+            try:
+                request = json.loads(line)
+                request_id = request["id"]
+                with contextlib.redirect_stdout(sys.stderr):
+                    result = backend.call(
+                        request["operation"],
+                        request.get("learner"),
+                        request.get("args", {}),
+                    )
+                response = {"id": request_id, "result": result}
+            except Error as error:
+                response = {
+                    "id": request_id,
+                    "error": {
+                        "status": error.status,
+                        "code": error.code,
+                        "message": error.message,
+                    },
+                }
+            except Exception:
+                traceback.print_exc(file=sys.stderr)
+                response = {
+                    "id": request_id,
+                    "error": {
+                        "status": 500,
+                        "code": "backend_error",
+                        "message": "Anki backend operation failed",
+                    },
+                }
+            print(
+                json.dumps(response, separators=(",", ":"), ensure_ascii=False),
+                flush=True,
+            )
+    finally:
+        with contextlib.redirect_stdout(sys.stderr):
+            backend.close()
+
+
+if __name__ == "__main__":
+    main()

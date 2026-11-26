@@ -1,32 +1,35 @@
 [tools]
+python = "3.13.18"
 rust = { version = "1.100.0", components = "rustfmt,clippy", profile = "minimal" }
+uv = "0.13.10"
 
 [env]
 _.file = { path = ".env", optional = true }
 RUST_LOG = "mnemo=info,tower_http=info"
 
+[tasks."backend:sync"]
+description = "Instala o backend oficial do Anki e ferramentas Python"
+run = "uv sync --frozen"
+
 [tasks.dev]
-description = "Executa a API (requer DATABASE_URL e MNEMO_API_KEY)"
+description = "Executa Rust e o backend Anki interno"
+depends = ["backend:sync"]
 run = "cargo run --locked"
 
 [tasks.fmt]
-run = "cargo fmt --all"
+run = ["cargo fmt --all", "uv run --frozen ruff format backend"]
 
 [tasks.check]
-description = "Verifica formatação e lint"
-run = ["cargo fmt --all -- --check", "cargo clippy --locked --all-targets -- -D warnings"]
+description = "Formatação e lint de Rust e Python"
+depends = ["backend:sync"]
+run = ["cargo fmt --all -- --check", "cargo clippy --locked --all-targets -- -D warnings", "uv run --frozen ruff format --check backend", "uv run --frozen ruff check backend"]
 
 [tasks.test]
-description = "Testes unitários e de API sem banco"
-run = "cargo test --locked --lib"
+description = "Testes com o backend real do Anki em coleções temporárias"
+depends = ["backend:sync"]
+run = ["uv run --frozen python -m unittest discover -s backend -p 'test_*.py' -v", "cargo test --locked"]
 
 [tasks."test:integration"]
-description = "Testes de integração com PostgreSQL (requer TEST_DATABASE_URL com permissão para criar bancos)"
-run = 'DATABASE_URL="${TEST_DATABASE_URL:?Set TEST_DATABASE_URL}" cargo test --locked --test api -- --ignored'
-
-[tasks."db:up"]
-description = "Inicia PostgreSQL local usando Podman"
-run = "sh scripts/db-up.sh"
-
-[tasks."db:stop"]
-run = "podman stop mnemo-postgres"
+description = "Testes HTTP com o backend real do Anki"
+depends = ["backend:sync"]
+run = "cargo test --locked --test api"

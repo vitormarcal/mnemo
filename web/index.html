@@ -20,7 +20,6 @@
           >mnemo<span class="brand-dot">.</span></span
         ></a
       >
-      <span class="header-note">Um pouco a cada dia.</span>
       <button
         id="profile-button"
         class="profile-button"
@@ -37,13 +36,16 @@
     <main id="dashboard" class="dashboard">
       <div class="page-intro">
         <div>
-          <p class="eyebrow">SEU ESPAÇO DE REVISÃO</p>
-          <h1>Mais um pouco para lembrar.</h1>
-          <p class="subtitle">
-            Revise as frases que você estudou, no seu ritmo.
-          </p>
+          <h1>Revisões</h1>
         </div>
-        <span class="today" id="today"></span>
+        <div class="deck-toolbar">
+          <label for="deck-select">Baralho</label
+          ><select id="deck-select">
+            <option value="">Todos os baralhos</option></select
+          ><button class="button secondary" id="new-deck-button">
+            + Novo baralho
+          </button>
+        </div>
       </div>
       <div id="dashboard-error" class="notice error" role="alert" hidden></div>
       <section
@@ -55,10 +57,7 @@
         <div class="stat stat-active">
           <span class="stat-label"
             ><span class="stat-icon">↻</span> Revisões pendentes</span
-          ><strong id="pending-count">—</strong
-          ><span class="stat-note" id="pending-note"
-            >Preparando seu estudo</span
-          >
+          ><strong id="pending-count">—</strong>
         </div>
         <div class="stat">
           <span class="stat-label"
@@ -67,8 +66,7 @@
               <path d="M9 9h6M9 13h4" />
             </svg>
             Frases</span
-          ><strong id="phrase-count">—</strong
-          ><span class="stat-note">Na sua coleção</span>
+          ><strong id="phrase-count">—</strong>
         </div>
         <div class="stat">
           <span class="stat-label"
@@ -76,8 +74,7 @@
               <path d="m4 19 6-14h2l6 14M7 14h8M17 8h5M19.5 5v6" />
             </svg>
             Palavras únicas</span
-          ><strong id="word-count">—</strong
-          ><span class="stat-note">Nas frases que você adicionou</span>
+          ><strong id="word-count">—</strong>
         </div>
       </section>
       <div class="main-actions">
@@ -91,9 +88,8 @@
       <section class="library" aria-labelledby="library-title">
         <div class="section-heading">
           <h2 id="library-title">
-            Suas frases <span class="count-badge" id="library-count">0</span>
+            Frases <span class="count-badge" id="library-count">0</span>
           </h2>
-          <span class="section-note">Uma frase de cada vez.</span>
         </div>
         <div id="library-loading" class="library-loading" role="status">
           Carregando suas frases…
@@ -102,22 +98,15 @@
           <div class="empty-art" aria-hidden="true">
             <span> Aa </span><span>↻</span>
           </div>
-          <h3>Toda lembrança começa com algo novo.</h3>
-          <p>
-            Adicione uma frase e sua tradução.<br />O Mnemo cuida de quando você
-            vai revisá-la.
-          </p>
+          <h3>Nenhuma frase neste baralho.</h3>
           <button class="button secondary" id="empty-add-button">
             Adicionar primeira frase <span aria-hidden="true">+</span></button
           ><button class="text-button" id="examples-button">
-            Ou experimentar com 6 frases em inglês
+            Carregar 6 exemplos em inglês
           </button>
         </div>
         <div id="phrase-list" class="phrase-list"></div>
       </section>
-      <footer class="dashboard-footer">
-        <span class="footer-dot"></span> Pequenas revisões. Memórias que ficam.
-      </footer>
     </main>
 
     <main id="study" class="study" hidden>
@@ -212,8 +201,7 @@
 
     <main id="completion" class="completion" hidden>
       <div class="completion-icon" aria-hidden="true">✓</div>
-      <p class="eyebrow">UM POUCO MAIS NA MEMÓRIA</p>
-      <h1>Bom estudo. Agora, uma pausa.</h1>
+      <h1>Sessão concluída</h1>
       <p id="completion-message"></p>
       <button id="finish-button" class="button primary">
         Voltar para minhas frases <span aria-hidden="true">→</span>
@@ -224,7 +212,6 @@
       <form id="phrase-form">
         <div class="dialog-heading">
           <div>
-            <p class="eyebrow">ALGO NOVO PARA LEMBRAR</p>
             <h2>Adicionar frase</h2>
           </div>
           <button
@@ -236,35 +223,46 @@
             ×
           </button>
         </div>
+        <label for="phrase-deck">Baralho</label
+        ><select id="phrase-deck" name="deck_id"></select>
         <label for="phrase-question">Frase original</label
         ><textarea
           id="phrase-question"
+          aria-describedby="phrase-check"
           name="question"
           rows="3"
           maxlength="2000"
-          placeholder="Uma frase que vale a pena guardar…"
+          placeholder="Frase original"
           required
         ></textarea>
-        <div class="language-row">
-          <label for="phrase-language">Idioma da frase</label
-          ><select id="phrase-language" name="language">
-            <option value="en-US">Inglês</option>
-            <option value="pt-BR">Português</option>
-            <option value="es-ES">Espanhol</option>
-            <option value="fr-FR">Francês</option>
-            <option value="de-DE">Alemão</option>
-            <option value="it-IT">Italiano</option>
-          </select>
-        </div>
+        <p
+          id="phrase-check"
+          class="field-check"
+          role="status"
+          aria-live="polite"
+          hidden
+        ></p>
         <label for="phrase-answer">Tradução ou resposta</label
         ><textarea
           id="phrase-answer"
           name="answer"
           rows="3"
           maxlength="2000"
-          placeholder="O que essa frase significa?"
+          placeholder="Tradução ou resposta"
           required
         ></textarea>
+        <label for="phrase-audio">Áudio (opcional)</label
+        ><input
+          type="file"
+          id="phrase-audio"
+          name="audio"
+          accept="audio/*,.m4a,.flac,.webm"
+        />
+        <p class="field-help">Até 10 MB. Sem arquivo, usar voz do navegador.</p>
+        <audio id="audio-preview" controls hidden></audio
+        ><button type="button" id="remove-audio" class="text-button" hidden>
+          Remover áudio
+        </button>
         <p id="form-error" class="notice error" role="alert" hidden></p>
         <div class="dialog-actions">
           <button
@@ -280,11 +278,45 @@
       </form>
     </dialog>
 
+    <dialog id="deck-dialog">
+      <form id="deck-form">
+        <div class="dialog-heading">
+          <h2>Novo baralho</h2>
+          <button
+            type="button"
+            class="close-button"
+            data-close="deck-dialog"
+            aria-label="Fechar"
+          >
+            ×
+          </button>
+        </div>
+        <label for="deck-name">Nome</label
+        ><input
+          id="deck-name"
+          name="name"
+          maxlength="80"
+          required
+          placeholder="Ex.: Inglês"
+        />
+        <p id="deck-error" class="notice error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <button
+            type="button"
+            class="button secondary"
+            data-close="deck-dialog"
+          >
+            Cancelar</button
+          ><button type="submit" id="save-deck" class="button primary">
+            Criar baralho
+          </button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="profile-dialog">
       <form id="profile-form">
         <div class="dialog-heading">
           <div>
-            <p class="eyebrow">CADA PESSOA, SEU RITMO</p>
             <h2>Perfil de estudo</h2>
           </div>
           <button

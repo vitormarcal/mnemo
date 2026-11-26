@@ -17,17 +17,18 @@ pub struct ErrorDetail {
     pub message: String,
 }
 
+#[derive(Debug)]
 pub struct ApiError {
     status: StatusCode,
-    code: &'static str,
+    code: String,
     message: String,
 }
 
 impl ApiError {
-    pub fn new(status: StatusCode, code: &'static str, message: impl Into<String>) -> Self {
+    pub fn new(status: StatusCode, code: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
             status,
-            code,
+            code: code.into(),
             message: message.into(),
         }
     }
@@ -44,10 +45,6 @@ impl ApiError {
         Self::new(StatusCode::NOT_FOUND, "not_found", "Resource not found")
     }
 
-    pub fn conflict(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::CONFLICT, "conflict", message)
-    }
-
     pub fn internal(error: impl std::fmt::Display) -> Self {
         tracing::error!(error = %error, "request failed");
         Self::new(
@@ -58,27 +55,13 @@ impl ApiError {
     }
 }
 
-impl From<sqlx::Error> for ApiError {
-    fn from(error: sqlx::Error) -> Self {
-        if let sqlx::Error::Database(db) = &error {
-            if db.is_unique_violation() {
-                return Self::conflict("Resource or idempotency key already exists");
-            }
-            if db.is_foreign_key_violation() {
-                return Self::not_found();
-            }
-        }
-        Self::internal(error)
-    }
-}
-
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         (
             self.status,
             Json(ErrorBody {
                 error: ErrorDetail {
-                    code: self.code.into(),
+                    code: self.code,
                     message: self.message,
                 },
             }),

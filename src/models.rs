@@ -1,115 +1,195 @@
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use utoipa::ToSchema;
-use uuid::Uuid;
 
-use crate::domain::{Memory, Rating, Schedule, StudyPolicy};
-
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct CreateItem {
-    pub external_id: Option<String>,
-    #[serde(default = "empty_object")]
-    pub content: Value,
-}
-
-fn empty_object() -> Value {
-    serde_json::json!({})
-}
-
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
-pub struct Item {
-    pub id: Uuid,
-    pub external_id: Option<String>,
-    pub content: Value,
-    pub created_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct CreateEnrollment {
-    pub item_id: Uuid,
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CardState {
+    New,
+    Learning,
+    Review,
+    Relearning,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct Enrollment {
-    pub id: Uuid,
-    pub learner_id: String,
-    pub item_id: Uuid,
-    pub memory: Option<Memory>,
-    pub next_review_at: DateTime<Utc>,
-    pub last_review_at: Option<DateTime<Utc>>,
-    pub version: i64,
-    pub created_at: DateTime<Utc>,
+pub struct Card {
+    /// Native Anki card ID, represented as a string to preserve integer precision.
+    pub id: String,
+    pub note_id: String,
+    pub deck_id: String,
+    /// Number of answers recorded by Anki.
+    pub version: u32,
+    pub state: CardState,
+    pub suspended: bool,
+    pub next_review_at: String,
+    pub interval_days: u32,
+    pub ease_factor: f64,
+    pub lapses: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct Content {
+    pub question: String,
+    pub answer: String,
+    pub audio_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct Note {
+    pub id: String,
+    pub content: Content,
+    pub external_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct Phrase {
+    pub card: Card,
+    pub note: Note,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct Deck {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct Counts {
+    pub new: u32,
+    pub learning: u32,
+    pub review: u32,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct Queue {
+    pub items: Vec<Phrase>,
+    pub counts: Counts,
+    pub engine: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct Dashboard {
+    pub pending: u32,
+    pub phrases: usize,
+    pub unique_words: usize,
+    pub next_review_at: Option<String>,
+    pub items: Vec<Phrase>,
+    pub decks: Vec<Deck>,
+    pub engine: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Rating {
+    Again,
+    Hard,
+    Good,
+    Easy,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct Choice {
+    pub rating: Rating,
+    pub label: String,
+    pub interval_seconds: u32,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct Preview {
+    pub card_id: String,
+    pub version: u32,
+    pub review_token: String,
+    pub engine: String,
+    pub choices: Vec<Choice>,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct Review {
+    pub review_id: String,
+    pub card_id: String,
+    pub version: u32,
+    pub reviewed_at: String,
+    pub interval_seconds: u32,
+    pub engine: String,
+    pub card: Card,
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ReviewRequest {
+pub struct ReviewInput {
     pub rating: Rating,
-    /// Version returned by the last enrollment read or review response.
-    pub expected_version: i64,
+    pub expected_version: u32,
+    pub review_token: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
-pub struct ReviewResponse {
-    pub review_id: Uuid,
-    pub enrollment_id: Uuid,
-    pub reviewed_at: DateTime<Utc>,
-    pub next_review_at: DateTime<Utc>,
-    pub interval_seconds: i64,
-    pub version: i64,
-    pub engine: String,
-    pub policy_version: i64,
+#[serde(deny_unknown_fields)]
+pub struct NewPhrase {
+    pub question: String,
+    pub answer: String,
+    pub deck_id: Option<String>,
+    pub external_id: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
-pub struct PreviewResponse {
-    pub enrollment_id: Uuid,
-    pub version: i64,
-    pub calculated_at: DateTime<Utc>,
-    pub engine: String,
-    pub policy: StudyPolicy,
-    pub choices: Vec<Schedule>,
+#[serde(deny_unknown_fields)]
+pub struct PhraseCheckInput {
+    pub question: String,
 }
 
-#[derive(Debug, Deserialize, Default)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct PhraseCheck {
+    pub exists: bool,
+    pub note_id: Option<String>,
+    pub card_id: Option<String>,
+    pub deck_name: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewDeck {
+    pub name: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MoveCard {
+    pub deck_id: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct QueueQuery {
-    pub limit: Option<i64>,
+    pub deck_id: Option<String>,
+    pub limit: Option<u32>,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
-pub struct QueueResponse {
-    pub as_of: DateTime<Utc>,
-    pub items: Vec<Enrollment>,
-    pub has_more: bool,
-}
-
-#[derive(Debug, Deserialize, Default)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HistoryQuery {
-    pub after_version: Option<i64>,
-    pub limit: Option<i64>,
+    pub after: Option<String>,
+    pub limit: Option<u32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
-pub struct ReviewRecord {
-    pub id: Uuid,
-    pub enrollment_id: Uuid,
-    pub version: i64,
-    pub request: ReviewRequest,
-    pub response: ReviewResponse,
-    pub before_state: Enrollment,
-    pub after_state: Enrollment,
-    pub policy: StudyPolicy,
+pub struct HistoryEntry {
+    pub id: String,
+    pub rating: String,
+    pub interval: i32,
+    pub previous_interval: i32,
+    pub ease_factor: f64,
+    pub duration_ms: u32,
+    pub review_type: u32,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct History {
+    pub items: Vec<HistoryEntry>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct EngineInfo {
+    pub status: String,
     pub engine: String,
-    pub reviewed_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
-pub struct HistoryResponse {
-    pub items: Vec<ReviewRecord>,
-    pub next_after_version: Option<i64>,
+    pub anki_version: String,
 }

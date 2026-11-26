@@ -1,6 +1,6 @@
-use mnemo::{AppState, router};
-use sqlx::postgres::PgPoolOptions;
-use std::{env, net::SocketAddr, time::Duration};
+use mnemo::{AppState, engine::Engine, models::EngineInfo, router};
+use serde_json::json;
+use std::{env, net::SocketAddr, path::PathBuf};
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
@@ -12,26 +12,33 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .init();
     let key = env::var("MNEMO_API_KEY").map_err(|_| "MNEMO_API_KEY is required")?;
-    let database = env::var("DATABASE_URL").map_err(|_| "DATABASE_URL is required")?;
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let data = env::var_os("MNEMO_DATA_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("data"));
+    let python = env::var_os("MNEMO_PYTHON")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join(".venv/bin/python"));
+    let engine = Engine::start(data, python);
+    let state = AppState::new(engine.clone(), &key)?;
+    let ready: EngineInfo = engine
+        .call("health", None, json!({}))
+        .await
+        .map_err(|e| format!("Anki backend failed to start: {e:?}"))?;
     let bind: SocketAddr = env::var("MNEMO_BIND")
         .unwrap_or_else(|_| "127.0.0.1:3000".into())
         .parse()?;
-    let pool = PgPoolOptions::new()
-        .max_connections(10)
-        .acquire_timeout(Duration::from_secs(5))
-        .connect(&database)
-        .await?;
-    let state = AppState::new(pool.clone(), &key)?;
-    sqlx::migrate!().run(&pool).await?;
     let listener = tokio::net::TcpListener::bind(bind).await?;
-    tracing::info!(address = %listener.local_addr()?, "Mnemo listening");
+    tracing::info!(address=%listener.local_addr()?,engine=%ready.engine,"Mnemo listening");
     axum::serve(
         listener,
         router(state).into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(shutdown())
     .await?;
-    pool.close().await;
+    let _ = engine
+        .call::<serde_json::Value>("shutdown", None, json!({}))
+        .await;
     Ok(())
 }
 
@@ -45,13 +52,10 @@ async fn shutdown() {
             Ok(mut signal) => {
                 signal.recv().await;
             }
-            Err(error) => {
-                tracing::error!(%error, "cannot install SIGTERM handler");
-                std::future::pending::<()>().await;
-            }
+            Err(_) => std::future::pending::<()>().await,
         }
     };
     #[cfg(not(unix))]
     let terminate = std::future::pending::<()>();
-    tokio::select! { _ = ctrl_c => {}, _ = terminate => {} }
+    tokio::select! {_=ctrl_c=>{},_=terminate=>{}}
 }

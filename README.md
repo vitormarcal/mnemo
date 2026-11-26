@@ -1,15 +1,34 @@
 # Mnemo
 
-API de repetição espaçada em Rust, com Axum, PostgreSQL, SQLx e FSRS-7,
-acompanhada de uma interface web local.
-O primeiro fluxo permite cadastrar conteúdo, vincular alunos, consultar a fila,
-simular intervalos e registrar revisões de forma transacional.
+Interface local e API em Rust para o **backend oficial do Anki**. O pacote
+`anki==26.9.4` expõe o núcleo Rust do Anki através de um processo Python interno,
+sem interface gráfica e sem depender do Anki Desktop aberto.
 
-## Desenvolvimento com mise
+```text
+Interface HTML/CSS/JS e clientes HTTP
+                 ↓
+         API Rust / Axum
+                 ↓ JSON-lines privado
+  Adaptador Python + pacote oficial anki
+                 ↓
+      Backend Rust oficial do Anki
+                 ↓
+ Coleções SQLite, revlog e mídia nativos
+```
 
-Pré-requisitos: [mise](https://mise.jdx.dev/), compilador C e Podman para o banco local.
-A versão do Rust e as tarefas estão em `mise.toml`; as dependências estão fixadas
-em `Cargo.lock`.
+O Anki calcula a fila, a elegibilidade dos cartões, os estados de cada botão,
+aprendizagem, reaprendizagem, calendário e histórico. O Mnemo não implementa
+fórmulas ou seleção próprias de repetição espaçada.
+
+O modo inicial é **Anki clássico**, com padrões nativos: aprendizagem em 1/10
+minutos, graduação nominal em 1 dia e Fácil nominal em 4 dias. Fuzz, antecipação,
+limites diários e virada de dia pertencem ao backend. O intervalo real de Fácil
+pode variar, por exemplo, entre 3 e 5 dias. Os rótulos da interface vêm do Anki.
+
+## Executar com mise
+
+Requer mise e ferramentas de compilação de Rust. A configuração atual é voltada
+a Linux/macOS. Rust, Python e uv têm versões fixadas em `mise.toml`.
 
 ```sh
 mise trust
@@ -17,203 +36,162 @@ mise install
 cp .env.example .env
 ```
 
-Preencha `MNEMO_API_KEY` em `.env` com uma chave própria de pelo menos 32 caracteres
-ASCII, sem espaços. Por exemplo, gere uma chave com `openssl rand -hex 32`.
-O mise carrega `.env` automaticamente. Esse arquivo fica fora do controle de versão.
+Preencha `MNEMO_API_KEY` com pelo menos 32 caracteres sem espaços; por exemplo,
+gere uma chave com `openssl rand -hex 32`. O mise carrega `.env`, ignorado pelo
+Git. Não é necessário PostgreSQL nem container de banco.
 
 ```sh
-mise run db:up
 mise run dev
 ```
 
-Abra **http://127.0.0.1:3000** para usar a interface. Ela inclui resumo com
-contagens reais, cadastro de frases, perfis de estudo, modo foco e avaliação com
-os intervalos calculados pelo FSRS. Em um perfil vazio, você pode adicionar suas
-frases ou escolher carregar seis exemplos em inglês. Os exemplos são opcionais
-e não são inseridos automaticamente.
-
-Na revisão, **Ouvir** esconde o texto até a resposta ser revelada; **Ler** mostra
-a frase original. O áudio usa a síntese de voz do navegador, no idioma cadastrado
-na frase. A disponibilidade e a qualidade dependem das vozes instaladas; se o
-áudio falhar, a interface permite continuar no modo leitura.
-
-Atalhos: `R` reproduz a frase; `Espaço` revela a resposta e depois avalia como
-"Bom"; `1` a `4` escolhem a avaliação. `Esc` sai do foco e depois retorna ao
-resumo. As revisões são persistidas imediatamente. A fila de uma sessão contém
-até 100 inscrições vencidas; se houver mais, inicie outra sessão ao terminar.
-
-O perfil inicial é `pessoal`. O seletor no cabeçalho permite usar o identificador
-de outro aluno, inclusive um já utilizado pela API. A escolha fica no navegador;
-o conteúdo e o progresso ficam no PostgreSQL. Perfis não são contas com senha.
-Os contadores de palavras consideram as palavras distintas do campo `question`,
-sem distinguir maiúsculas/minúsculas. A lista do resumo se atualiza a cada 30
-segundos enquanto estiver visível.
-
-A interface é servida pelo Rust com HTML, CSS e JavaScript incorporados ao
-binário, sem etapa de build de frontend. Alterações em `web/` exigem recompilar
-ou reiniciar `mise run dev`. As rotas locais `/web-api` usam a mesma camada de
-aplicação da API e **não expõem `MNEMO_API_KEY` ao navegador**. Elas aceitam apenas
-conexões de loopback com host local e cabeçalho específico, rejeitando origens
-externas. Esta interface destina-se ao uso neste computador; acesso remoto
-autenticado precisará de uma implementação própria antes de ser habilitado.
-
-O banco usa a porta local `54329`, um volume persistente chamado
-`mnemo-postgres-data` e credenciais apenas para desenvolvimento. A API escuta em
-`127.0.0.1:3000` por padrão e executa as migrações ao iniciar. Se o banco ainda
-estiver inicializando, aguarde `podman healthcheck run mnemo-postgres` passar.
-Para usar outro PostgreSQL ou Docker, basta ajustar `DATABASE_URL`; o serviço
-não depende de Podman em execução.
+Abra **http://127.0.0.1:3000**. A tarefa executa `uv sync --frozen`, compila Rust
+e inicia o worker. Python e suas dependências ficam em `.venv/`.
 
 ```sh
-mise run check             # rustfmt e clippy, incluindo os testes
-mise run test              # testes unitários e HTTP sem banco
-mise run test:integration  # testes de API com PostgreSQL real
-mise run db:stop
+mise run fmt
+mise run check
+mise run test
+mise run test:integration
 ```
 
-Os testes de integração usam `TEST_DATABASE_URL`, criam bancos isolados e os
-removem após a execução. O usuário de teste precisa de permissão `CREATEDB`.
-Eles são explicitamente ignorados em um `cargo test` comum; use a tarefa acima.
+Os testes usam o pacote oficial, coleções temporárias e mídia temporária; não
+modificam `data/`. `uv.lock` e `Cargo.lock` fixam as dependências.
 
-## Contrato HTTP
+## Dados
+
+Cada perfil tem uma coleção independente, fora da pasta do Anki Desktop:
+
+```text
+data/
+  .lock
+  <sha256 do identificador do aluno>/
+    collection.anki2
+    collection.media/
+    collection.media.db2
+    mnemo.sqlite3
+    profile.json
+```
+
+O Anki gerencia coleção e mídia. `mnemo.sqlite3` guarda apenas tokens de preview
+e idempotência de transporte. Não há outra cópia do agendamento. O hash evita
+interpretar identificadores de alunos como caminhos.
+
+O worker acessa as coleções sequencialmente no mesmo thread, mantendo até oito
+abertas. Um lock impede dois processos Mnemo de usar o mesmo diretório. Para
+abrir uma coleção no Anki Desktop, pare o Mnemo antes. Para backup, pare o
+serviço e copie `data/` inteiro, incluindo mídia e metadados de idempotência.
+
+O perfil inicial é `pessoal`. Perfis separam dados e não são contas com senha.
+Os baralhos ficam sob uma raiz `Mnemo`, oculta na interface, para permitir estudar
+todos juntos. Existe um baralho inicial `Geral`; todo cartão pertence a um
+baralho Anki. Não é implementada sincronização com AnkiWeb.
+
+IDs da API são IDs nativos Anki representados como **strings**, sempre usados
+no contexto do aluno, preservando precisão em JavaScript.
+
+## API
 
 Todos os endpoints `/v1` exigem `Authorization: Bearer <MNEMO_API_KEY>`.
-Esta versão destina-se à integração entre servidores: a chave tem acesso a todos
-os alunos da instalação. A aplicação consumidora autentica seus usuários e decide
-quais alunos cada usuário pode acessar. Não coloque essa chave em código de navegador.
-Isolamento entre aplicações com credenciais próprias ainda não está implementado.
+A chave acessa a instalação inteira e deve ficar no servidor consumidor.
+A interface usa `/web-api`, restrita a loopback, host local e mesma origem.
+A chave nunca é enviada ao navegador.
 
-`learner_id` é um identificador externo de 1 a 200 caracteres, como `alice` ou um
-UUID da aplicação consumidora. Não é necessário cadastrar um aluno separadamente.
-`item_id` e `enrollment_id` são UUIDs gerados pelo Mnemo.
+- `/openapi.json`: contrato gerado dos tipos e handlers.
+- `/health`: disponibilidade do processo HTTP.
+- `/ready`: consulta ao backend Anki real.
+- Erros: `{"error":{"code":"...","message":"..."}}`.
+- Toda resposta inclui `x-request-id`.
 
-| Método | Caminho | Função |
+| Método | Caminho após `/v1` | Função |
 | --- | --- | --- |
-| POST | `/v1/items` | Cria um item com conteúdo JSON e referência externa opcional |
-| GET | `/v1/items/{id}` | Consulta o item |
-| POST | `/v1/learners/{learner_id}/enrollments` | Vincula um aluno a um item |
-| GET | `/v1/enrollments/{id}` | Consulta progresso e versão atual |
-| GET | `/v1/learners/{learner_id}/queue?limit=50` | Busca o próximo lote vencido |
-| POST | `/v1/enrollments/{id}/preview` | Calcula as quatro alternativas sem gravar |
-| POST | `/v1/enrollments/{id}/reviews` | Registra resposta e atualiza progresso |
-| GET | `/v1/enrollments/{id}/reviews?after_version=0&limit=50` | Consulta histórico paginado |
-| GET | `/v1/learners/{learner_id}/study-policy` | Consulta política efetiva |
-| PUT | `/v1/learners/{learner_id}/study-policy` | Substitui as configurações e incrementa sua versão |
-| GET | `/openapi.json` | Especificação OpenAPI pública, gerada dos tipos e rotas |
-| GET | `/health` | Verifica se o processo atende HTTP |
-| GET | `/ready` | Verifica acesso ao banco |
+| GET | `/engine` | Versão Anki efetivamente carregada |
+| GET | `/learners/{learner}/dashboard` | Frases, contagens nativas e baralhos |
+| GET / POST | `/learners/{learner}/decks` | Listar / criar baralhos |
+| POST | `/learners/{learner}/phrases` | Criar nota e cartão Anki |
+| POST | `/learners/{learner}/phrases/check` | Verificar o primeiro campo sem cadastrar |
+| POST | `/learners/{learner}/phrases/upload` | Criar frase com áudio via multipart |
+| GET | `/learners/{learner}/queue` | Fila e contagens do Anki |
+| GET | `/learners/{learner}/cards/{id}` | Estado e versão do cartão |
+| POST | `/learners/{learner}/cards/{id}/preview` | Previsão nativa e token |
+| POST / GET | `/learners/{learner}/cards/{id}/reviews` | Responder / consultar revlog |
+| PATCH | `/learners/{learner}/cards/{id}/deck` | Mover cartão preservando progresso |
+| GET | `/learners/{learner}/notes/{id}` | Texto e referência de áudio |
+| GET | `/learners/{learner}/notes/{id}/audio` | Baixar mídia com autenticação |
 
-Os limites de consulta vão de 1 a 100, com padrão 50. A fila contém inscrições
-vencidas em ordem de vencimento e UUID, incluindo itens novos. `has_more` indica
-se existem mais itens: processe o lote e consulte a fila novamente. A consulta
-não reserva itens entre dispositivos; a versão protege a gravação concorrente.
-No histórico, use `next_after_version` como cursor até ele retornar `null`.
+Dashboard, fila e preview aceitam `?deck_id=ID`. Sem filtro, usam a raiz. A fila
+aceita `limit` entre 1 e 100, padrão 100. A seleção respeita limites diários
+nativos: nem todas as frases da coleção precisam estar elegíveis no dia.
+A interface consulta novamente a fila depois de cada resposta.
 
-O corpo máximo é 256 KiB. Campos desconhecidos nos objetos de entrada são
-rejeitados; `content` aceita propriedades arbitrárias e deve ser um objeto JSON.
-Erros têm formato `{"error":{"code":"...","message":"..."}}`.
-Cada resposta inclui `x-request-id`.
+### Criar e responder
 
-## Exemplo de integração
+Criação: envie `question`, `answer`, e opcionalmente `deck_id` e `external_id`.
+A interface consulta a duplicidade enquanto você digita o primeiro campo,
+após 350 ms sem alterações, e destaca o campo quando encontra uma frase igual.
+Para fazer a mesma consulta pela API, envie apenas `{"question":"..."}` a
+`phrases/check`: o resultado contém `exists` e, havendo repetição, os IDs da nota,
+do cartão e o nome do baralho. A consulta não cadastra nem reserva uma frase;
+a criação mantém a validação final para proteger requisições concorrentes.
+Frases repetidas no mesmo perfil, inclusive em baralhos diferentes, são
+rejeitadas com HTTP 409 e código `duplicate_phrase`. A comparação desconsidera
+maiúsculas/minúsculas, espaços extras e diferenças de composição Unicode;
+preserva pontuação e acentos. A verificação ocorre antes de gravar nota ou áudio.
+A resposta contém `note` e `card`. Obtenha o preview de um cartão elegível e use
+seu token na resposta:
 
-Os exemplos usam variáveis de shell. Execute pelo ambiente do mise ou exporte sua
-chave antes. Substitua os IDs pelos retornados nas respostas anteriores.
+```http
+POST /v1/learners/pessoal/cards/<ID>/reviews
+Authorization: Bearer <chave>
+Content-Type: application/json
+Idempotency-Key: <UUID da operação>
 
-```sh
-curl -sS http://127.0.0.1:3000/v1/items \
-  -H "Authorization: Bearer $MNEMO_API_KEY" \
-  -H 'Content-Type: application/json' \
-  -d '{"external_id":"geografia:brasil","content":{"question":"Capital do Brasil?","answer":"Brasília"}}'
-
-curl -sS http://127.0.0.1:3000/v1/learners/alice/enrollments \
-  -H "Authorization: Bearer $MNEMO_API_KEY" \
-  -H 'Content-Type: application/json' \
-  -d '{"item_id":"<UUID DO ITEM>"}'
-
-curl -sS http://127.0.0.1:3000/v1/learners/alice/queue \
-  -H "Authorization: Bearer $MNEMO_API_KEY"
-
-ENROLLMENT_ID='<UUID DA INSCRICAO>'
-
-curl -sS -X POST "http://127.0.0.1:3000/v1/enrollments/$ENROLLMENT_ID/preview" \
-  -H "Authorization: Bearer $MNEMO_API_KEY"
-
-curl -sS "http://127.0.0.1:3000/v1/enrollments/$ENROLLMENT_ID/reviews" \
-  -H "Authorization: Bearer $MNEMO_API_KEY" \
-  -H 'Content-Type: application/json' \
-  -H 'Idempotency-Key: review-unique-001' \
-  -d '{"rating":"good","expected_version":0}'
-```
-
-`rating` aceita `again` (não lembrou), `hard` (lembrou com dificuldade), `good`
-(lembrou) ou `easy` (lembrou facilmente). `hard` indica uma lembrança bem-sucedida.
-Não envie `hard` quando a resposta foi esquecida.
-
-Revisões retornam HTTP 200, inclusive em uma repetição idempotente. Reenvie
-exatamente o mesmo corpo e chave se uma resposta se perder: o Mnemo devolve o
-resultado original sem contabilizar outra revisão. As chaves são únicas na
-instalação, não expiram nesta versão e não podem ser reutilizadas para outro
-corpo ou inscrição. Uma versão desatualizada ou chave reutilizada indevidamente
-retorna 409. Nesse caso, consulte o estado atual antes de tomar uma nova decisão.
-
-O cliente envia apenas a versão da inscrição. Mudanças de política são aplicadas
-pela versão vigente quando a revisão é registrada, portanto um preview não
-garante os mesmos intervalos posteriormente. Uma alteração de política não
-reagenda itens já gravados; ela vale para as próximas revisões.
-
-## Motor e políticas
-
-O motor é `fsrs-rs` **7.0.0**, fixado no manifesto. Ele usa o modelo FSRS-7 com
-parâmetros padrão, incluindo o estado `stability_fast`. Uma revisão salva o motor,
-a política completa, a versão da política e os estados anterior e resultante.
-Atualizações do algoritmo devem ser tratadas como migrações explícitas.
-
-Padrões da política de estudo:
-
-```json
 {
-  "desired_retention": 0.9,
-  "maximum_interval_days": 36500,
-  "again_delay_seconds": 60
+  "rating": "again",
+  "expected_version": 0,
+  "review_token": "<token do preview>"
 }
 ```
 
-A retenção permitida vai de 0.7 a 0.99. O intervalo máximo vai de 1 a 36500 dias.
-O atraso após falha vai de 60 a 86400 segundos. Uma política ainda não customizada
-tem versão zero; a primeira gravação cria a versão um.
+`rating`: `again`, `hard`, `good`, `easy`. A versão é o número de respostas
+registradas pelo Anki. O token expira em 15 minutos e pertence ao cartão e versão
+de origem. Reenvie exatamente o mesmo corpo e chave se uma resposta se perder:
+a resposta original é devolvida sem contar outra revisão. Chaves são únicas por
+aluno. Reutilização indevida, versão antiga ou token inválido retornam 409.
 
-O FSRS recebe o tempo decorrido em dias fracionários, preservando revisões no
-mesmo dia. O agendamento usa segundos: `again` volta após o atraso configurado;
-as outras avaliações usam o intervalo calculado, limitado ao máximo e com mínimo
-de 60 segundos. Essa política simples ainda não reproduz todos os passos de
-aprendizagem do Anki. Todos os horários são atribuídos pelo servidor e armazenados
-em UTC. Um dia significa 24 horas; ainda não há calendário de estudo por fuso.
+A intenção é persistida antes de chamar `answer_card()`. Se o worker reiniciar
+após o commit do Anki e antes de salvar a resposta, recupera o resultado pelo
+revlog nativo. Intenções sem commit são descartadas antes de novas operações.
+O ator Rust termina de consumir a resposta mesmo quando o cliente desconecta.
 
-## Organização e limites da primeira versão
+Histórico: `?after=ID_DO_REVLOG&limit=50`, com `next_cursor`. Os campos `interval`
+e `previous_interval` seguem o revlog Anki: positivos em dias e negativos em
+segundos. Revisões manuais podem ter `rating="manual"`.
 
-- `src/api.rs`: transporte HTTP, validação de entrada e documentação dos endpoints.
-- `src/application.rs`: transação de revisão, idempotência e concorrência.
-- `src/domain.rs`: contrato `Scheduler`, adaptador FSRS e política de agendamento.
-- `src/infrastructure.rs`: consultas de estado e política no PostgreSQL.
-- `src/web.rs`: interface local e endpoints para o navegador.
-- `web/`: HTML, CSS e JavaScript da interface, sem dependências externas.
-- `migrations/`: esquema e índices.
-- `tests/api.rs`: testes com banco real, incluindo concorrência.
+### Áudio
 
-Cada aluno possui um estado independente para cada item. Uma restrição impede
-duas inscrições do mesmo aluno para o mesmo item. O conteúdo pode ficar no Mnemo
-ou em outro sistema, referenciado por `external_id` e pelas propriedades de
-`content`.
+O multipart aceita `question`, `answer`, `deck_id`, `external_id` e `audio`.
+Áudio e baralho são opcionais. O limite é 10 MiB, em MP3, WAV, OGG, FLAC, WebM
+ou M4A. A assinatura é verificada; a reprodução depende do codec do navegador.
+O arquivo é gravado com `Collection.media.write_data()` e referenciado pelo
+campo Audio da nota no formato nativo `[sound:...]`.
 
-A revisão bloqueia a inscrição com `SELECT ... FOR UPDATE`, verifica a versão e
-grava progresso e evento na mesma transação. O histórico é append-only pela API;
-não existem endpoints para alterar ou remover revisões. O usuário do banco ainda
-tem acesso administrativo aos dados.
+A interface oferece prévia do arquivo antes de salvar. Sem arquivo, usa a voz
+do navegador em inglês, sem gerar arquivo persistente. JSON comum tem limite de
+256 KiB; o upload possui limite separado para áudio.
 
-Ficam para versões posteriores: limites diários e priorização de novos itens,
-suspensão, decks, desfazer revisão, sincronização offline, parâmetros treinados
-por aluno, importação do Anki e autenticação multiaplicação. A API atual permite
-revisões antecipadas.
+## Estrutura
 
-Dependência do motor: [fsrs-rs](https://github.com/open-spaced-repetition/fsrs-rs),
-licenciada sob BSD-3-Clause. A licença do próprio Mnemo ainda precisa ser escolhida.
+- `src/engine.rs`: processo worker e protocolo privado serializado.
+- `src/api.rs`: HTTP, uploads e validação de transporte.
+- `src/web.rs`: interface e controle de acesso local.
+- `backend/worker.py`: adaptação para as APIs oficiais do Anki.
+- `backend/test_worker.py`: testes com coleções e revlog nativos.
+- `tests/api.rs`: integração HTTP Rust com o backend real.
+- `web/`: interface sem framework ou build JavaScript.
+
+Arquivos web são incorporados ao binário: alterações exigem recompilar Rust.
+Alterações no adaptador Python exigem reiniciar o serviço.
+
+Dependência: [anki no PyPI](https://pypi.org/project/anki/), licenciada sob
+AGPL-3.0-or-later; [código-fonte oficial](https://github.com/ankitects/anki).
+A licença do código próprio do Mnemo ainda não foi definida.

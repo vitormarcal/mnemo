@@ -1,235 +1,450 @@
 use axum::{
-    Json,
-    extract::{FromRequest, FromRequestParts, Path, Query, Request, State},
+    Json, Router,
+    extract::{
+        DefaultBodyLimit, FromRequest, FromRequestParts, Multipart, Path, Query, Request, State,
+    },
     http::{HeaderMap, StatusCode, request::Parts},
+    response::{IntoResponse, Response},
+    routing::{get, post},
 };
-use chrono::Utc;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::de::DeserializeOwned;
-use sqlx::types::Json as DbJson;
-use uuid::Uuid;
+use serde_json::{Value, json};
+use std::collections::HashSet;
 
-use crate::{
-    AppState, application,
-    domain::{PolicySettings, StudyPolicy},
-    error::ApiError,
-    infrastructure,
-    models::*,
-};
+use crate::{AppState, error::ApiError, models::*};
+
+pub const MAX_AUDIO: usize = 10 * 1024 * 1024;
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/engine", get(engine_info))
+        .route("/learners/{learner}/dashboard", get(dashboard))
+        .route("/learners/{learner}/decks", get(decks).post(create_deck))
+        .route("/learners/{learner}/phrases", post(create_phrase))
+        .route("/learners/{learner}/phrases/check", post(check_phrase))
+        .route(
+            "/learners/{learner}/phrases/upload",
+            post(upload_phrase).layer(DefaultBodyLimit::max(MAX_AUDIO + 65536)),
+        )
+        .route("/learners/{learner}/queue", get(queue))
+        .route("/learners/{learner}/examples", post(examples))
+        .route("/learners/{learner}/cards/{id}", get(card))
+        .route("/learners/{learner}/cards/{id}/preview", post(preview))
+        .route(
+            "/learners/{learner}/cards/{id}/reviews",
+            post(review).get(history),
+        )
+        .route(
+            "/learners/{learner}/cards/{id}/deck",
+            axum::routing::patch(move_card),
+        )
+        .route("/learners/{learner}/notes/{id}", get(note))
+        .route("/learners/{learner}/notes/{id}/audio", get(audio))
+}
 
 pub struct ApiJson<T>(pub T);
-impl<S, T> FromRequest<S> for ApiJson<T>
-where
-    S: Send + Sync,
-    T: DeserializeOwned,
-{
+impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for ApiJson<T> {
     type Rejection = ApiError;
     async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
         Json::<T>::from_request(req, state)
             .await
-            .map(|Json(value)| Self(value))
-            .map_err(|error| ApiError::new(error.status(), "invalid_json", error.body_text()))
+            .map(|Json(v)| Self(v))
+            .map_err(|e| ApiError::new(e.status(), "invalid_json", e.body_text()))
     }
 }
-
 pub struct ApiPath<T>(pub T);
-impl<S, T> FromRequestParts<S> for ApiPath<T>
-where
-    S: Send + Sync,
-    T: DeserializeOwned + Send,
-{
+impl<S: Send + Sync, T: DeserializeOwned + Send> FromRequestParts<S> for ApiPath<T> {
     type Rejection = ApiError;
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         Path::<T>::from_request_parts(parts, state)
             .await
-            .map(|Path(value)| Self(value))
-            .map_err(|error| ApiError::new(error.status(), "invalid_path", error.body_text()))
+            .map(|Path(v)| Self(v))
+            .map_err(|e| ApiError::new(e.status(), "invalid_path", e.body_text()))
     }
 }
-
 pub struct ApiQuery<T>(pub T);
-impl<S, T> FromRequestParts<S> for ApiQuery<T>
-where
-    S: Send + Sync,
-    T: DeserializeOwned,
-{
+impl<S: Send + Sync, T: DeserializeOwned> FromRequestParts<S> for ApiQuery<T> {
     type Rejection = ApiError;
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         Query::<T>::from_request_parts(parts, state)
             .await
-            .map(|Query(value)| Self(value))
-            .map_err(|error| ApiError::new(error.status(), "invalid_query", error.body_text()))
+            .map(|Query(v)| Self(v))
+            .map_err(|e| ApiError::new(e.status(), "invalid_query", e.body_text()))
     }
 }
 
-#[utoipa::path(post, path="/v1/items", request_body=CreateItem,
-    responses((status=201, body=Item), (status=409, body=crate::error::ErrorBody)), security(("bearer"=[])))]
-pub async fn create_item(
-    State(state): State<AppState>,
-    ApiJson(input): ApiJson<CreateItem>,
-) -> Result<(StatusCode, Json<Item>), ApiError> {
-    if let Some(id) = &input.external_id {
-        application::validate_identifier(id, "external_id")?;
+fn limit(value: Option<u32>) -> Result<u32, ApiError> {
+    let value = value.unwrap_or(100);
+    if !(1..=100).contains(&value) {
+        return Err(ApiError::validation("limit must be between 1 and 100"));
     }
-    if !input.content.is_object() {
-        return Err(ApiError::validation("content must be a JSON object"));
-    }
-    let item = sqlx::query_scalar::<_, DbJson<Item>>(
-        "INSERT INTO items (id,external_id,content) VALUES ($1,$2,$3) RETURNING to_jsonb(items.*)",
-    )
-    .bind(Uuid::new_v4())
-    .bind(input.external_id)
-    .bind(DbJson(input.content))
-    .fetch_one(&state.pool)
-    .await?
-    .0;
-    Ok((StatusCode::CREATED, Json(item)))
+    Ok(value)
 }
 
-#[utoipa::path(get, path="/v1/items/{item_id}", params(("item_id"=Uuid, Path)),
-    responses((status=200, body=Item), (status=404, body=crate::error::ErrorBody)), security(("bearer"=[])))]
-pub async fn get_item(
-    State(state): State<AppState>,
-    ApiPath(id): ApiPath<Uuid>,
-) -> Result<Json<Item>, ApiError> {
-    let item = sqlx::query_scalar::<_, DbJson<Item>>("SELECT to_jsonb(i) FROM items i WHERE id=$1")
-        .bind(id)
-        .fetch_optional(&state.pool)
-        .await?
-        .ok_or_else(ApiError::not_found)?
-        .0;
-    Ok(Json(item))
+#[utoipa::path(get,path="/v1/engine",responses((status=200,body=EngineInfo)),security(("bearer"=[])))]
+pub async fn engine_info(State(state): State<AppState>) -> Result<Json<EngineInfo>, ApiError> {
+    Ok(Json(state.engine.call("health", None, json!({})).await?))
 }
 
-#[utoipa::path(post, path="/v1/learners/{learner_id}/enrollments", params(("learner_id"=String, Path)), request_body=CreateEnrollment,
-    responses((status=201, body=Enrollment), (status=404, body=crate::error::ErrorBody), (status=409, body=crate::error::ErrorBody)), security(("bearer"=[])))]
-pub async fn create_enrollment(
+#[utoipa::path(get,path="/v1/learners/{learner}/dashboard",params(("learner"=String,Path),("deck_id"=Option<String>,Query)),responses((status=200,body=Dashboard)),security(("bearer"=[])))]
+pub async fn dashboard(
     State(state): State<AppState>,
     ApiPath(learner): ApiPath<String>,
-    ApiJson(input): ApiJson<CreateEnrollment>,
-) -> Result<(StatusCode, Json<Enrollment>), ApiError> {
-    application::validate_identifier(&learner, "learner_id")?;
-    let enrollment = sqlx::query_scalar::<_, DbJson<Enrollment>>(
-        "INSERT INTO enrollments (id,learner_id,item_id) VALUES ($1,$2,$3) RETURNING to_jsonb(enrollments.*)",
-    ).bind(Uuid::new_v4()).bind(learner).bind(input.item_id).fetch_one(&state.pool).await?.0;
-    Ok((StatusCode::CREATED, Json(enrollment)))
+    ApiQuery(query): ApiQuery<QueueQuery>,
+) -> Result<Json<Dashboard>, ApiError> {
+    Ok(Json(
+        state
+            .engine
+            .call(
+                "dashboard",
+                Some(&learner),
+                json!({"deck_id":query.deck_id}),
+            )
+            .await?,
+    ))
 }
 
-#[utoipa::path(get, path="/v1/enrollments/{enrollment_id}", params(("enrollment_id"=Uuid, Path)),
-    responses((status=200, body=Enrollment), (status=404, body=crate::error::ErrorBody)), security(("bearer"=[])))]
-pub async fn get_enrollment(
+#[utoipa::path(get,path="/v1/learners/{learner}/decks",params(("learner"=String,Path)),responses((status=200,body=Vec<Deck>)),security(("bearer"=[])))]
+pub async fn decks(
     State(state): State<AppState>,
-    ApiPath(id): ApiPath<Uuid>,
-) -> Result<Json<Enrollment>, ApiError> {
-    Ok(Json(infrastructure::enrollment(&state.pool, id).await?))
+    ApiPath(learner): ApiPath<String>,
+) -> Result<Json<Vec<Deck>>, ApiError> {
+    Ok(Json(
+        state
+            .engine
+            .call("decks", Some(&learner), json!({}))
+            .await?,
+    ))
 }
 
-#[utoipa::path(get, path="/v1/learners/{learner_id}/queue", params(("learner_id"=String, Path), ("limit"=Option<i64>, Query, minimum=1, maximum=100)),
-    responses((status=200, body=QueueResponse)), security(("bearer"=[])))]
+#[utoipa::path(post,path="/v1/learners/{learner}/decks",params(("learner"=String,Path)),request_body=NewDeck,responses((status=201,body=Deck),(status=409,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+pub async fn create_deck(
+    State(state): State<AppState>,
+    ApiPath(learner): ApiPath<String>,
+    ApiJson(input): ApiJson<NewDeck>,
+) -> Result<(StatusCode, Json<Deck>), ApiError> {
+    Ok((
+        StatusCode::CREATED,
+        Json(
+            state
+                .engine
+                .call("create_deck", Some(&learner), json!({"name":input.name}))
+                .await?,
+        ),
+    ))
+}
+
+#[utoipa::path(post,path="/v1/learners/{learner}/phrases",params(("learner"=String,Path)),request_body=NewPhrase,responses((status=201,body=Phrase),(status=409,body=crate::error::ErrorBody),(status=422,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+pub async fn create_phrase(
+    State(state): State<AppState>,
+    ApiPath(learner): ApiPath<String>,
+    ApiJson(input): ApiJson<NewPhrase>,
+) -> Result<(StatusCode, Json<Phrase>), ApiError> {
+    Ok((
+        StatusCode::CREATED,
+        Json(
+            state
+                .engine
+                .call(
+                    "create_phrase",
+                    Some(&learner),
+                    serde_json::to_value(input).map_err(ApiError::internal)?,
+                )
+                .await?,
+        ),
+    ))
+}
+
+#[utoipa::path(post,path="/v1/learners/{learner}/phrases/check",params(("learner"=String,Path)),request_body=PhraseCheckInput,responses((status=200,body=PhraseCheck)),security(("bearer"=[])))]
+pub async fn check_phrase(
+    State(state): State<AppState>,
+    ApiPath(learner): ApiPath<String>,
+    ApiJson(input): ApiJson<PhraseCheckInput>,
+) -> Result<Json<PhraseCheck>, ApiError> {
+    Ok(Json(
+        state
+            .engine
+            .call(
+                "check_phrase",
+                Some(&learner),
+                json!({"question":input.question}),
+            )
+            .await?,
+    ))
+}
+
+#[derive(utoipa::ToSchema)]
+#[allow(dead_code)]
+pub struct MultipartPhrase {
+    question: String,
+    answer: String,
+    deck_id: Option<String>,
+    external_id: Option<String>,
+    #[schema(value_type=String,format=Binary)]
+    audio: Option<String>,
+}
+
+pub fn audio_type(data: &[u8]) -> Result<&'static str, ApiError> {
+    if data.len() > MAX_AUDIO {
+        return Err(ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "audio_too_large",
+            "Audio must not exceed 10 MiB",
+        ));
+    }
+    if (data.len() >= 10 && data.starts_with(b"ID3"))
+        || (data.len() >= 4 && data[0] == 0xff && data[1] & 0xe0 == 0xe0)
+    {
+        Ok("audio/mpeg")
+    } else if data.len() >= 44 && data.starts_with(b"RIFF") && &data[8..12] == b"WAVE" {
+        Ok("audio/wav")
+    } else if data.starts_with(b"OggS") {
+        Ok("audio/ogg")
+    } else if data.starts_with(b"fLaC") {
+        Ok("audio/flac")
+    } else if data.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
+        Ok("audio/webm")
+    } else if data.len() >= 12 && &data[4..8] == b"ftyp" {
+        Ok("audio/mp4")
+    } else {
+        Err(ApiError::validation("Unsupported audio file"))
+    }
+}
+
+#[utoipa::path(post,path="/v1/learners/{learner}/phrases/upload",params(("learner"=String,Path)),request_body(content=MultipartPhrase,content_type="multipart/form-data"),responses((status=201,body=Phrase),(status=409,body=crate::error::ErrorBody),(status=413,body=crate::error::ErrorBody),(status=422,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+pub async fn upload_phrase(
+    State(state): State<AppState>,
+    ApiPath(learner): ApiPath<String>,
+    mut multipart: Multipart,
+) -> Result<(StatusCode, Json<Phrase>), ApiError> {
+    let mut fields = serde_json::Map::new();
+    let mut audio = None;
+    let mut seen = HashSet::new();
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| ApiError::new(e.status(), "invalid_multipart", e.body_text()))?
+    {
+        let name = field.name().unwrap_or("").to_owned();
+        if !seen.insert(name.clone()) {
+            return Err(ApiError::validation("Duplicate form field"));
+        }
+        if name == "audio" {
+            let bytes = field
+                .bytes()
+                .await
+                .map_err(|e| ApiError::new(e.status(), "invalid_audio", e.body_text()))?;
+            if !bytes.is_empty() {
+                audio = Some(
+                    json!({"data":STANDARD.encode(&bytes),"content_type":audio_type(&bytes)?}),
+                );
+            }
+        } else if ["question", "answer", "deck_id", "external_id"].contains(&name.as_str()) {
+            let text = field
+                .text()
+                .await
+                .map_err(|e| ApiError::new(e.status(), "invalid_multipart", e.body_text()))?;
+            if text.chars().count() > 2000 {
+                return Err(ApiError::validation("Form field too long"));
+            }
+            fields.insert(
+                name.clone(),
+                if ["deck_id", "external_id"].contains(&name.as_str()) && text.is_empty() {
+                    Value::Null
+                } else {
+                    Value::String(text)
+                },
+            );
+        } else {
+            return Err(ApiError::validation("Unknown form field"));
+        }
+    }
+    let input: NewPhrase = serde_json::from_value(Value::Object(fields))
+        .map_err(|e| ApiError::validation(e.to_string()))?;
+    let mut args = serde_json::to_value(input).map_err(ApiError::internal)?;
+    if let Some(audio) = audio {
+        args["audio"] = audio;
+    }
+    Ok((
+        StatusCode::CREATED,
+        Json(
+            state
+                .engine
+                .call("create_phrase", Some(&learner), args)
+                .await?,
+        ),
+    ))
+}
+
+#[utoipa::path(get,path="/v1/learners/{learner}/queue",params(("learner"=String,Path),("deck_id"=Option<String>,Query),("limit"=Option<u32>,Query,minimum=1,maximum=100)),responses((status=200,body=Queue)),security(("bearer"=[])))]
 pub async fn queue(
     State(state): State<AppState>,
     ApiPath(learner): ApiPath<String>,
     ApiQuery(query): ApiQuery<QueueQuery>,
-) -> Result<Json<QueueResponse>, ApiError> {
-    application::validate_identifier(&learner, "learner_id")?;
-    let limit = application::limit(query.limit)?;
-    let now = Utc::now();
-    let mut items = sqlx::query_scalar::<_, DbJson<Enrollment>>(
-        "SELECT to_jsonb(e) FROM enrollments e WHERE learner_id=$1 AND next_review_at <= $2 ORDER BY next_review_at,id LIMIT $3",
-    ).bind(learner).bind(now).bind(limit + 1).fetch_all(&state.pool).await?
-        .into_iter().map(|row| row.0).collect::<Vec<_>>();
-    let has_more = items.len() > limit as usize;
-    items.truncate(limit as usize);
-    Ok(Json(QueueResponse {
-        as_of: now,
-        items,
-        has_more,
-    }))
-}
-
-#[utoipa::path(post, path="/v1/enrollments/{enrollment_id}/preview", params(("enrollment_id"=Uuid, Path)),
-    responses((status=200, body=PreviewResponse)), security(("bearer"=[])))]
-pub async fn preview(
-    State(state): State<AppState>,
-    ApiPath(id): ApiPath<Uuid>,
-) -> Result<Json<PreviewResponse>, ApiError> {
-    Ok(Json(application::preview(&state.pool, id).await?))
-}
-
-#[utoipa::path(post, path="/v1/enrollments/{enrollment_id}/reviews", params(("enrollment_id"=Uuid, Path), ("Idempotency-Key"=String, Header, description="Required; 1–200 characters; unique per installation")), request_body=ReviewRequest,
-    responses((status=200, body=ReviewResponse), (status=409, body=crate::error::ErrorBody)), security(("bearer"=[])))]
-pub async fn review(
-    State(state): State<AppState>,
-    ApiPath(id): ApiPath<Uuid>,
-    headers: HeaderMap,
-    ApiJson(input): ApiJson<ReviewRequest>,
-) -> Result<Json<ReviewResponse>, ApiError> {
-    let key = headers
-        .get("idempotency-key")
-        .and_then(|h| h.to_str().ok())
-        .ok_or_else(|| ApiError::validation("Idempotency-Key header is required"))?;
+) -> Result<Json<Queue>, ApiError> {
     Ok(Json(
-        application::review(&state.pool, id, key, input).await?,
+        state
+            .engine
+            .call(
+                "queue",
+                Some(&learner),
+                json!({"deck_id":query.deck_id,"limit":limit(query.limit)?}),
+            )
+            .await?,
     ))
 }
 
-#[utoipa::path(get, path="/v1/enrollments/{enrollment_id}/reviews", params(("enrollment_id"=Uuid, Path), ("after_version"=Option<i64>, Query, minimum=0), ("limit"=Option<i64>, Query, minimum=1, maximum=100)),
-    responses((status=200, body=HistoryResponse)), security(("bearer"=[])))]
+pub async fn examples(
+    State(state): State<AppState>,
+    ApiPath(learner): ApiPath<String>,
+    ApiQuery(query): ApiQuery<QueueQuery>,
+) -> Result<Json<Value>, ApiError> {
+    Ok(Json(
+        state
+            .engine
+            .call("examples", Some(&learner), json!({"deck_id":query.deck_id}))
+            .await?,
+    ))
+}
+
+#[utoipa::path(get,path="/v1/learners/{learner}/cards/{id}",params(("learner"=String,Path),("id"=String,Path)),responses((status=200,body=Card),(status=404,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+pub async fn card(
+    State(state): State<AppState>,
+    ApiPath((learner, id)): ApiPath<(String, String)>,
+) -> Result<Json<Card>, ApiError> {
+    Ok(Json(
+        state
+            .engine
+            .call("card", Some(&learner), json!({"card_id":id}))
+            .await?,
+    ))
+}
+
+#[utoipa::path(post,path="/v1/learners/{learner}/cards/{id}/preview",params(("learner"=String,Path),("id"=String,Path),("deck_id"=Option<String>,Query)),responses((status=200,body=Preview),(status=409,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+pub async fn preview(
+    State(state): State<AppState>,
+    ApiPath((learner, id)): ApiPath<(String, String)>,
+    ApiQuery(query): ApiQuery<QueueQuery>,
+) -> Result<Json<Preview>, ApiError> {
+    Ok(Json(
+        state
+            .engine
+            .call(
+                "preview",
+                Some(&learner),
+                json!({"card_id":id,"deck_id":query.deck_id}),
+            )
+            .await?,
+    ))
+}
+
+#[utoipa::path(post,path="/v1/learners/{learner}/cards/{id}/reviews",params(("learner"=String,Path),("id"=String,Path),("Idempotency-Key"=String,Header)),request_body=ReviewInput,responses((status=200,body=Review),(status=409,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+pub async fn review(
+    State(state): State<AppState>,
+    ApiPath((learner, id)): ApiPath<(String, String)>,
+    headers: HeaderMap,
+    ApiJson(input): ApiJson<ReviewInput>,
+) -> Result<Json<Review>, ApiError> {
+    let key = headers
+        .get("idempotency-key")
+        .and_then(|h| h.to_str().ok())
+        .ok_or_else(|| ApiError::validation("Idempotency-Key is required"))?;
+    if key.is_empty() || key.len() > 200 || key.trim() != key {
+        return Err(ApiError::validation("Invalid Idempotency-Key"));
+    }
+    let mut args = serde_json::to_value(input).map_err(ApiError::internal)?;
+    args["card_id"] = json!(id);
+    args["key"] = json!(key);
+    Ok(Json(
+        state.engine.call("review", Some(&learner), args).await?,
+    ))
+}
+
+#[utoipa::path(get,path="/v1/learners/{learner}/cards/{id}/reviews",params(("learner"=String,Path),("id"=String,Path),("after"=Option<String>,Query),("limit"=Option<u32>,Query)),responses((status=200,body=History)),security(("bearer"=[])))]
 pub async fn history(
     State(state): State<AppState>,
-    ApiPath(id): ApiPath<Uuid>,
+    ApiPath((learner, id)): ApiPath<(String, String)>,
     ApiQuery(query): ApiQuery<HistoryQuery>,
-) -> Result<Json<HistoryResponse>, ApiError> {
-    infrastructure::enrollment(&state.pool, id).await?;
-    let limit = application::limit(query.limit)?;
-    let after = query.after_version.unwrap_or(0);
-    if after < 0 {
-        return Err(ApiError::validation("after_version cannot be negative"));
+) -> Result<Json<History>, ApiError> {
+    let after = query
+        .after
+        .as_deref()
+        .unwrap_or("0")
+        .parse::<u64>()
+        .map_err(|_| ApiError::validation("Invalid history cursor"))?;
+    if after > i64::MAX as u64 {
+        return Err(ApiError::validation("Invalid history cursor"));
     }
-    let mut items = sqlx::query_scalar::<_, DbJson<ReviewRecord>>(
-        "SELECT to_jsonb(r) - 'idempotency_key' FROM reviews r WHERE enrollment_id=$1 AND version>$2 ORDER BY version LIMIT $3",
-    ).bind(id).bind(after).bind(limit + 1).fetch_all(&state.pool).await?
-        .into_iter().map(|row| row.0).collect::<Vec<_>>();
-    let has_more = items.len() > limit as usize;
-    items.truncate(limit as usize);
-    let next_after_version = if has_more {
-        items.last().map(|item| item.version)
-    } else {
-        None
-    };
-    Ok(Json(HistoryResponse {
-        items,
-        next_after_version,
-    }))
+    Ok(Json(
+        state
+            .engine
+            .call(
+                "history",
+                Some(&learner),
+                json!({"card_id":id,"after":after,"limit":limit(query.limit)?}),
+            )
+            .await?,
+    ))
 }
 
-#[utoipa::path(get, path="/v1/learners/{learner_id}/study-policy", params(("learner_id"=String, Path)),
-    responses((status=200, body=StudyPolicy)), security(("bearer"=[])))]
-pub async fn get_policy(
+#[utoipa::path(patch,path="/v1/learners/{learner}/cards/{id}/deck",params(("learner"=String,Path),("id"=String,Path)),request_body=MoveCard,responses((status=200,body=Card)),security(("bearer"=[])))]
+pub async fn move_card(
     State(state): State<AppState>,
-    ApiPath(learner): ApiPath<String>,
-) -> Result<Json<StudyPolicy>, ApiError> {
-    application::validate_identifier(&learner, "learner_id")?;
-    Ok(Json(infrastructure::policy(&state.pool, &learner).await?))
+    ApiPath((learner, id)): ApiPath<(String, String)>,
+    ApiJson(input): ApiJson<MoveCard>,
+) -> Result<Json<Card>, ApiError> {
+    Ok(Json(
+        state
+            .engine
+            .call(
+                "move_card",
+                Some(&learner),
+                json!({"card_id":id,"deck_id":input.deck_id}),
+            )
+            .await?,
+    ))
 }
 
-#[utoipa::path(put, path="/v1/learners/{learner_id}/study-policy", params(("learner_id"=String, Path)), request_body=PolicySettings,
-    responses((status=200, body=StudyPolicy), (status=422, body=crate::error::ErrorBody)), security(("bearer"=[])))]
-pub async fn put_policy(
+#[utoipa::path(get,path="/v1/learners/{learner}/notes/{id}",params(("learner"=String,Path),("id"=String,Path)),responses((status=200,body=Note)),security(("bearer"=[])))]
+pub async fn note(
     State(state): State<AppState>,
-    ApiPath(learner): ApiPath<String>,
-    ApiJson(input): ApiJson<PolicySettings>,
-) -> Result<Json<StudyPolicy>, ApiError> {
-    application::validate_identifier(&learner, "learner_id")?;
-    input.validate().map_err(ApiError::validation)?;
-    let version = sqlx::query_scalar::<_, i64>(
-        "INSERT INTO study_policies (learner_id,desired_retention,maximum_interval_days,again_delay_seconds)
-         VALUES ($1,$2,$3,$4) ON CONFLICT (learner_id) DO UPDATE SET desired_retention=$2,maximum_interval_days=$3,
-         again_delay_seconds=$4,version=study_policies.version+1 RETURNING version",
-    ).bind(&learner).bind(input.desired_retention).bind(input.maximum_interval_days)
-        .bind(input.again_delay_seconds).fetch_one(&state.pool).await?;
-    Ok(Json(StudyPolicy {
-        learner_id: learner,
-        version,
-        settings: input,
-    }))
+    ApiPath((learner, id)): ApiPath<(String, String)>,
+) -> Result<Json<Note>, ApiError> {
+    Ok(Json(
+        state
+            .engine
+            .call("note", Some(&learner), json!({"note_id":id}))
+            .await?,
+    ))
+}
+
+#[utoipa::path(get,path="/v1/learners/{learner}/notes/{id}/audio",params(("learner"=String,Path),("id"=String,Path)),responses((status=200,description="Anki media file"),(status=404,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+pub async fn audio(
+    State(state): State<AppState>,
+    ApiPath((learner, id)): ApiPath<(String, String)>,
+) -> Result<Response, ApiError> {
+    let data: Value = state
+        .engine
+        .call("audio", Some(&learner), json!({"note_id":id}))
+        .await?;
+    let bytes = STANDARD
+        .decode(
+            data["data"]
+                .as_str()
+                .ok_or_else(|| ApiError::internal("Missing audio"))?,
+        )
+        .map_err(ApiError::internal)?;
+    let mime = data["content_type"]
+        .as_str()
+        .ok_or_else(|| ApiError::internal("Missing audio type"))?;
+    Ok((
+        [
+            ("content-type", mime),
+            ("cache-control", "private, no-store"),
+            ("x-content-type-options", "nosniff"),
+        ],
+        bytes,
+    )
+        .into_response())
 }

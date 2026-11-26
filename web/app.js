@@ -6,9 +6,16 @@ const canSpeak =
   "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
 const state = {
   learner: "pessoal",
+  deckId: "",
+  audioUrl: null,
+  audioPlayer: null,
+  audioLoad: 0,
   data: null,
   queue: [],
-  index: 0,
+  answerCount: 0,
+  reviewedIds: new Set(),
+  completedIds: new Set(),
+  sessionIds: new Set(),
   screen: "dashboard",
   revealed: false,
   preview: null,
@@ -21,18 +28,53 @@ const state = {
 };
 try {
   state.learner = localStorage.getItem("mnemo.learner") || "pessoal";
+  state.deckId = localStorage.getItem(`mnemo.deck.${state.learner}`) || "";
 } catch {
   /* Storage is optional. */
 }
 
+function deckFilter() {
+  return state.deckId ? `?deck_id=${encodeURIComponent(state.deckId)}` : "";
+}
+
+function renderDecks(decks) {
+  $("deck-select").replaceChildren(
+    new Option("Todos os baralhos", ""),
+    ...decks.map((deck) => new Option(deck.name, deck.id)),
+  );
+  $("deck-select").value = state.deckId;
+  $("phrase-deck").replaceChildren(
+    ...decks.map((deck) => new Option(deck.name, deck.id)),
+  );
+  $("phrase-deck").value = state.deckId || decks[0]?.id || "";
+}
+
+function stopAudio() {
+  state.audioLoad++;
+  if (canSpeak) speechSynthesis.cancel();
+  if (state.audioPlayer) {
+    state.audioPlayer.pause();
+    state.audioPlayer.onended = null;
+    state.audioPlayer.onerror = null;
+    state.audioPlayer = null;
+  }
+  if (state.audioUrl) URL.revokeObjectURL(state.audioUrl);
+  state.audioUrl = null;
+  $("audio-button").classList.remove("speaking");
+}
+
 class RequestError extends Error {
-  constructor(message, status) {
+  constructor(message, status, code = null) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
-async function request(path, { method = "GET", body, key } = {}) {
+async function request(
+  path,
+  { method = "GET", body, key, raw = false, signal } = {},
+) {
   let response;
   try {
     response = await fetch(
@@ -41,19 +83,27 @@ async function request(path, { method = "GET", body, key } = {}) {
         method,
         headers: {
           "X-Mnemo-Client": "web",
-          ...(body ? { "Content-Type": "application/json" } : {}),
+          ...(body && !(body instanceof FormData)
+            ? { "Content-Type": "application/json" }
+            : {}),
           ...(key ? { "Idempotency-Key": key } : {}),
         },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-        signal: AbortSignal.timeout(15000),
+        ...(body
+          ? { body: body instanceof FormData ? body : JSON.stringify(body) }
+          : {}),
+        signal: signal
+          ? AbortSignal.any([signal, AbortSignal.timeout(15000)])
+          : AbortSignal.timeout(15000),
       },
     );
-  } catch {
+  } catch (error) {
+    if (signal?.aborted) throw error;
     throw new RequestError(
       "Não foi possível conectar. Confira sua conexão e tente novamente.",
       0,
     );
   }
+  if (raw && response.ok) return response.blob();
   let data;
   try {
     data = await response.json();
@@ -64,16 +114,22 @@ async function request(path, { method = "GET", body, key } = {}) {
     );
   }
   if (!response.ok) {
+    const messagesByCode = {
+      duplicate_phrase: "Essa frase já está cadastrada neste perfil.",
+    };
     const messages = {
       403: "Abra o Mnemo neste computador usando localhost ou 127.0.0.1.",
       404: "Essa frase não está mais disponível neste perfil.",
       409: "O progresso desta frase mudou em outra sessão. Vamos atualizar sua fila.",
-      422: "Confira os campos preenchidos e tente novamente.",
+      413: "O áudio deve ter no máximo 10 MB.",
+      422: "Confira os campos e o formato do áudio (MP3, WAV, OGG, M4A, FLAC ou WebM).",
     };
     throw new RequestError(
-      messages[response.status] ||
+      messagesByCode[data.error?.code] ||
+        messages[response.status] ||
         "Não foi possível concluir. Tente novamente em instantes.",
       response.status,
+      data.error?.code,
     );
   }
   return data;
@@ -100,7 +156,7 @@ function show(screen) {
   if (screen !== "study") {
     document.body.classList.remove("focus");
     $("focus-button").querySelector("span").textContent = "Entrar no modo foco";
-    if (canSpeak) speechSynthesis.cancel();
+    stopAudio();
     state.token++;
   }
   $("profile-button").disabled = screen === "study";
@@ -110,7 +166,7 @@ function show(screen) {
 function updateProfile() {
   const label = state.learner === "pessoal" ? "Pessoal" : state.learner;
   $("profile-label").textContent =
-    label.length > 22 ? `${label.slice(0, 20)}…` : label;
+    `Perfil: ${label.length > 22 ? `${label.slice(0, 20)}…` : label}`;
   $("profile-button").title = `Perfil: ${label}. Trocar perfil de estudo`;
   $("avatar").textContent = label.charAt(0).toLocaleUpperCase("pt-BR");
 }
@@ -123,7 +179,7 @@ function element(tag, className, text) {
 }
 
 function phraseContent(phrase) {
-  const content = phrase.item.content;
+  const content = phrase.note.content;
   return {
     question:
       typeof content.question === "string"
@@ -133,7 +189,6 @@ function phraseContent(phrase) {
       typeof content.answer === "string"
         ? content.answer
         : "Este item não tem uma resposta em texto.",
-    language: typeof content.language === "string" ? content.language : "en-US",
   };
 }
 
@@ -147,18 +202,44 @@ function renderLibrary(items) {
       element("p", "phrase-question", content.question),
       element("p", "phrase-answer", content.answer),
     );
-    const isNew = phrase.enrollment.memory === null;
-    const due = new Date(phrase.enrollment.next_review_at) <= new Date();
+    const isNew = phrase.card.state === "new";
+    const due = new Date(phrase.card.next_review_at) <= new Date();
     let status = "Agendada";
     if (isNew) status = "Nova";
+    else if (["learning", "relearning"].includes(phrase.card.state))
+      status = "Aprendendo";
     else if (due) status = "Revisar";
     const badge = element(
       "span",
       `phrase-state${isNew ? " new" : due ? " due" : ""}`,
       status,
     );
-    badge.title = `Próxima revisão: ${new Date(phrase.enrollment.next_review_at).toLocaleString("pt-BR")}`;
-    row.append(text, badge);
+    badge.title = `Próxima revisão: ${new Date(phrase.card.next_review_at).toLocaleString("pt-BR")}`;
+    const move = element("select", "phrase-deck-select");
+    move.setAttribute("aria-label", `Baralho de ${content.question}`);
+    move.title = "Mover para outro baralho";
+    move.append(
+      ...(state.data?.decks || []).map(
+        (deck) => new Option(deck.name, deck.id),
+      ),
+    );
+    move.value = phrase.card.deck_id || "";
+    move.addEventListener("change", async () => {
+      move.disabled = true;
+      try {
+        await request(`/cards/${phrase.card.id}/deck`, {
+          method: "PATCH",
+          body: { deck_id: move.value },
+        });
+        await loadDashboard({ quiet: true });
+      } catch (error) {
+        move.value = phrase.card.deck_id || "";
+        toast(error.message);
+      } finally {
+        move.disabled = false;
+      }
+    });
+    row.append(text, move, badge);
     fragment.append(row);
   }
   $("phrase-list").replaceChildren(fragment);
@@ -173,7 +254,26 @@ async function loadDashboard({ quiet = false } = {}) {
   $("start-button").disabled = true;
   notice("dashboard-error", "");
   try {
-    const data = await request("/dashboard");
+    let data;
+    try {
+      data = await request(`/dashboard${deckFilter()}`);
+    } catch (error) {
+      if (
+        error.status !== 404 ||
+        !state.deckId ||
+        learner !== state.learner ||
+        token !== state.dashboardToken
+      )
+        throw error;
+      // A database reset can remove a deck still selected in this browser.
+      state.deckId = "";
+      try {
+        localStorage.removeItem(`mnemo.deck.${learner}`);
+      } catch {
+        /* Storage is optional. */
+      }
+      data = await request("/dashboard");
+    }
     if (
       learner !== state.learner ||
       token !== state.dashboardToken ||
@@ -181,13 +281,11 @@ async function loadDashboard({ quiet = false } = {}) {
     )
       return;
     state.data = data;
+    renderDecks(data.decks);
     $("pending-count").textContent = data.pending;
     $("phrase-count").textContent = data.phrases;
     $("word-count").textContent = data.unique_words;
     $("library-count").textContent = data.phrases;
-    $("pending-note").textContent = data.pending
-      ? "Prontas para você revisar"
-      : "Tudo em dia por aqui";
     $("start-button").disabled = !data.pending;
     $("start-button").firstChild.textContent = data.pending
       ? "Revisar agora "
@@ -217,18 +315,8 @@ async function loadDashboard({ quiet = false } = {}) {
   }
 }
 
-function intervalLabel(seconds) {
-  if (seconds < 3600) return `${Math.max(1, Math.round(seconds / 60))} min`;
-  if (seconds < 86400) {
-    const hours = Math.round(seconds / 3600);
-    return `${hours} ${hours === 1 ? "hora" : "horas"}`;
-  }
-  const days = Math.round(seconds / 86400);
-  return `${days} ${days === 1 ? "dia" : "dias"}`;
-}
-
 function renderPrompt() {
-  const phrase = state.queue[state.index];
+  const phrase = state.queue[0];
   if (!phrase) return;
   const content = phraseContent(phrase);
   $("question").textContent = content.question;
@@ -258,10 +346,14 @@ function renderPrompt() {
   $("listen-mode").setAttribute("aria-pressed", state.mode === "listen");
   $("read-mode").classList.toggle("active", state.mode === "read");
   $("read-mode").setAttribute("aria-pressed", state.mode === "read");
-  $("audio-button").disabled = !canSpeak;
-  $("audio-button").title = canSpeak
-    ? "Ouvir frase (R)"
-    : "Seu navegador não oferece leitura em voz alta";
+  const hasAudio = Boolean(phrase.note.content.audio_url);
+  $("audio-button").disabled = !canSpeak && !hasAudio;
+  $("listen-mode").disabled = !canSpeak && !hasAudio;
+  $("audio-button").title = hasAudio
+    ? "Reproduzir áudio anexado (R)"
+    : canSpeak
+      ? "Ouvir frase (R)"
+      : "Seu navegador não oferece leitura em voz alta";
 }
 
 function renderRatings() {
@@ -284,17 +376,17 @@ function renderRatings() {
           ? "Salvando…"
           : "Tentar novamente"
         : choice
-          ? intervalLabel(choice.interval_seconds)
+          ? choice.label
           : "Carregando…";
   }
 }
 
 async function loadCard() {
-  if (canSpeak) speechSynthesis.cancel();
-  if (state.index >= state.queue.length) {
+  stopAudio();
+  if (!state.queue.length) {
     show("completion");
     $("completion-message").textContent =
-      `${state.index} ${state.index === 1 ? "frase revisada" : "frases revisadas"}. Seus próximos intervalos já estão preparados.`;
+      `${state.reviewedIds.size} ${state.reviewedIds.size === 1 ? "frase revisada" : "frases revisadas"}.`;
     $("finish-button").focus();
     return;
   }
@@ -305,10 +397,10 @@ async function loadCard() {
   notice("study-error", "");
   $("retry-preview").hidden = true;
   $("audio-button").classList.remove("speaking");
-  const remaining = state.queue.slice(state.index);
-  const newCount = remaining.filter((p) => p.enrollment.memory === null).length;
-  const learning = remaining.filter(
-    (p) => p.enrollment.memory !== null && p.last_rating === "again",
+  const remaining = state.queue;
+  const newCount = remaining.filter((p) => p.card.state === "new").length;
+  const learning = remaining.filter((p) =>
+    ["learning", "relearning"].includes(p.card.state),
   ).length;
   const review = remaining.length - newCount - learning;
   $("queue-breakdown").replaceChildren(
@@ -322,18 +414,18 @@ async function loadCard() {
   );
   $("queue-breakdown").setAttribute(
     "aria-label",
-    `${newCount} novas, ${learning} reaprendendo, ${review} revisões`,
+    `${newCount} novas, ${learning} em aprendizagem, ${review} revisões`,
   );
   $("review-position").textContent =
-    `Revisão ${state.index + 1} de ${state.queue.length}`;
-  $("progress-fill").max = state.queue.length;
-  $("progress-fill").value = state.index;
+    `Revisão ${state.answerCount + 1} · ${state.queue.length} ${state.queue.length === 1 ? "pendente" : "pendentes"}`;
+  $("progress-fill").max = Math.max(1, state.sessionIds.size);
+  $("progress-fill").value = state.completedIds.size;
   renderPrompt();
   renderRatings();
   $("reveal-button").focus();
   try {
-    const id = state.queue[state.index].enrollment.id;
-    const preview = await request(`/enrollments/${id}/preview`, {
+    const id = state.queue[0].card.id;
+    const preview = await request(`/cards/${id}/preview${deckFilter()}`, {
       method: "POST",
     });
     if (token !== state.token || state.screen !== "study") return;
@@ -353,14 +445,17 @@ async function startStudy() {
   $("start-button").disabled = true;
   notice("dashboard-error", "");
   try {
-    const queue = await request("/queue");
+    const queue = (await request(`/queue${deckFilter()}`)).items;
     if (!queue.length) {
       await loadDashboard();
       toast("Tudo em dia. Volte quando sua próxima revisão chegar.");
       return;
     }
     state.queue = queue;
-    state.index = 0;
+    state.answerCount = 0;
+    state.reviewedIds = new Set();
+    state.completedIds = new Set();
+    state.sessionIds = new Set(queue.map((phrase) => phrase.card.id));
     show("study");
     await loadCard();
   } catch (error) {
@@ -389,12 +484,13 @@ async function submitRating(rating) {
     (state.pending && state.pending.rating !== rating)
   )
     return;
-  const id = state.queue[state.index].enrollment.id;
+  const id = state.queue[0].card.id;
   if (!state.pending)
     state.pending = {
       rating,
       key: crypto.randomUUID(),
       version: state.preview.version,
+      reviewToken: state.preview.review_token,
     };
   const attempt = state.pending;
   state.saving = true;
@@ -402,12 +498,21 @@ async function submitRating(rating) {
   notice("study-error", "");
   $("back-button").disabled = true;
   try {
-    await request(`/enrollments/${id}/reviews`, {
+    const result = await request(`/cards/${id}/reviews`, {
       method: "POST",
       key: attempt.key,
-      body: { rating: attempt.rating, expected_version: attempt.version },
+      body: {
+        rating: attempt.rating,
+        expected_version: attempt.version,
+        review_token: attempt.reviewToken,
+      },
     });
-    state.index++;
+    const queue = (await request(`/queue${deckFilter()}`)).items;
+    state.reviewedIds.add(id);
+    state.answerCount++;
+    if (result.card?.state === "review") state.completedIds.add(id);
+    for (const phrase of queue) state.sessionIds.add(phrase.card.id);
+    state.queue = queue;
     state.pending = null;
     state.saving = false;
     await loadCard();
@@ -429,18 +534,55 @@ async function submitRating(rating) {
   }
 }
 
-function speak() {
-  if (!canSpeak || state.screen !== "study") return;
+async function speak() {
+  if (state.screen !== "study") return;
+  const phrase = state.queue[0];
+  if (phrase.note.content.audio_url) {
+    const token = state.token;
+    const load = ++state.audioLoad;
+    if (canSpeak) speechSynthesis.cancel();
+    if (state.audioPlayer) {
+      state.audioPlayer.pause();
+      state.audioPlayer.currentTime = 0;
+    }
+    try {
+      if (!state.audioUrl) {
+        const blob = await request(`/notes/${phrase.note.id}/audio`, {
+          raw: true,
+        });
+        if (
+          token !== state.token ||
+          load !== state.audioLoad ||
+          state.screen !== "study"
+        )
+          return;
+        state.audioUrl = URL.createObjectURL(blob);
+      }
+      const player = state.audioPlayer || new Audio(state.audioUrl);
+      state.audioPlayer = player;
+      player.onended = () => $("audio-button").classList.remove("speaking");
+      player.onerror = () => {
+        $("audio-button").classList.remove("speaking");
+        toast("Não foi possível reproduzir este arquivo de áudio.");
+      };
+      await player.play();
+      if (token === state.token && load === state.audioLoad)
+        $("audio-button").classList.add("speaking");
+    } catch {
+      if (token === state.token)
+        toast("Não foi possível reproduzir o áudio. Tente novamente.");
+    }
+    return;
+  }
+  if (!canSpeak) return;
   speechSynthesis.cancel();
-  const content = phraseContent(state.queue[state.index]);
+  const content = phraseContent(state.queue[0]);
   const utterance = new SpeechSynthesisUtterance(content.question);
-  utterance.lang = content.language;
+  utterance.lang = "en-US";
   utterance.rate = 0.9;
   const voice = speechSynthesis
     .getVoices()
-    .find(
-      (voice) => voice.lang.toLowerCase() === content.language.toLowerCase(),
-    );
+    .find((voice) => voice.lang.toLowerCase() === utterance.lang.toLowerCase());
   if (voice) utterance.voice = voice;
   utterance.onstart = () => $("audio-button").classList.add("speaking");
   utterance.onend = () => $("audio-button").classList.remove("speaking");
@@ -457,9 +599,100 @@ function speak() {
   speechSynthesis.speak(utterance);
 }
 
+let phraseCheckTimer;
+let phraseCheckController;
+let phraseCheckGeneration = 0;
+let duplicateFound = false;
+let phraseSaving = false;
+
+function syncPhraseSaveButton() {
+  $("save-phrase").disabled = phraseSaving || duplicateFound;
+}
+
+function clearPhraseCheck() {
+  clearTimeout(phraseCheckTimer);
+  phraseCheckController?.abort();
+  phraseCheckController = null;
+  phraseCheckGeneration++;
+  duplicateFound = false;
+  $("phrase-question").removeAttribute("aria-invalid");
+  $("phrase-question").removeAttribute("aria-busy");
+  $("phrase-check").classList.remove("duplicate");
+  notice("phrase-check", "");
+  syncPhraseSaveButton();
+}
+
+function showPhraseDuplicate(deckName) {
+  duplicateFound = true;
+  $("phrase-question").setAttribute("aria-invalid", "true");
+  $("phrase-check").classList.add("duplicate");
+  notice(
+    "phrase-check",
+    deckName
+      ? `Essa frase já existe no baralho “${deckName}”.`
+      : "Essa frase já está cadastrada neste perfil.",
+  );
+  syncPhraseSaveButton();
+}
+
+function schedulePhraseCheck(delay = 350) {
+  clearPhraseCheck();
+  if (!$("phrase-dialog").open || !$("phrase-question").value.trim()) return;
+  const generation = phraseCheckGeneration;
+  const learner = state.learner;
+  const question = $("phrase-question").value;
+  phraseCheckTimer = setTimeout(async () => {
+    const controller = new AbortController();
+    phraseCheckController = controller;
+    $("phrase-question").setAttribute("aria-busy", "true");
+    notice("phrase-check", "Verificando…");
+    try {
+      const result = await request("/phrases/check", {
+        method: "POST",
+        body: { question },
+        signal: controller.signal,
+      });
+      if (
+        generation !== phraseCheckGeneration ||
+        learner !== state.learner ||
+        !$("phrase-dialog").open
+      )
+        return;
+      notice("phrase-check", "");
+      if (result.exists) showPhraseDuplicate(result.deck_name);
+    } catch {
+      if (
+        generation !== phraseCheckGeneration ||
+        controller.signal.aborted ||
+        !$("phrase-dialog").open
+      )
+        return;
+      notice(
+        "phrase-check",
+        "Não foi possível verificar agora. A frase será verificada ao salvar.",
+      );
+    } finally {
+      if (generation === phraseCheckGeneration)
+        $("phrase-question").removeAttribute("aria-busy");
+    }
+  }, delay);
+}
+
+$("phrase-question").addEventListener("input", (event) => {
+  if (event.isComposing) clearPhraseCheck();
+  else schedulePhraseCheck();
+});
+$("phrase-question").addEventListener("compositionend", () =>
+  schedulePhraseCheck(),
+);
+$("phrase-form").addEventListener("reset", clearPhraseCheck);
+$("phrase-dialog").addEventListener("close", clearPhraseCheck);
+
 function openPhraseDialog() {
+  if (state.data) renderDecks(state.data.decks);
   notice("form-error", "");
   $("phrase-dialog").showModal();
+  schedulePhraseCheck(0);
 }
 $("add-button").addEventListener("click", openPhraseDialog);
 $("empty-add-button").addEventListener("click", openPhraseDialog);
@@ -488,27 +721,29 @@ $("phrase-form").addEventListener("submit", async (event) => {
     notice("form-error", "Preencha a frase e a tradução.");
     return;
   }
-  $("save-phrase").disabled = true;
+  phraseSaving = true;
+  clearPhraseCheck();
   notice("form-error", "");
   try {
-    await request("/phrases", {
-      method: "POST",
-      body: { question, answer, language: values.get("language") },
-    });
+    values.set("question", question);
+    values.set("answer", answer);
+    await request("/phrases/upload", { method: "POST", body: values });
     $("phrase-dialog").close();
     $("phrase-form").reset();
     await loadDashboard();
-    toast("Frase adicionada. Uma nova lembrança começa aqui.");
+    toast("Frase adicionada.");
   } catch (error) {
-    notice("form-error", error.message);
+    if (error.code === "duplicate_phrase") showPhraseDuplicate();
+    else notice("form-error", error.message);
   } finally {
-    $("save-phrase").disabled = false;
+    phraseSaving = false;
+    syncPhraseSaveButton();
   }
 });
 $("examples-button").addEventListener("click", async () => {
   $("examples-button").disabled = true;
   try {
-    await request("/examples", { method: "POST" });
+    await request(`/examples${deckFilter()}`, { method: "POST" });
     await loadDashboard();
     toast("6 frases em inglês prontas para estudar.");
   } catch (error) {
@@ -537,6 +772,11 @@ $("profile-form").addEventListener("submit", (event) => {
     return;
   }
   state.learner = learner === "Pessoal" ? "pessoal" : learner;
+  try {
+    state.deckId = localStorage.getItem(`mnemo.deck.${state.learner}`) || "";
+  } catch {
+    state.deckId = "";
+  }
   try {
     localStorage.setItem("mnemo.learner", state.learner);
   } catch {
@@ -609,11 +849,78 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-$("today").textContent = new Date().toLocaleDateString("pt-BR", {
-  weekday: "short",
-  day: "numeric",
-  month: "long",
+$("deck-select").addEventListener("change", () => {
+  state.deckId = $("deck-select").value;
+  try {
+    localStorage.setItem(`mnemo.deck.${state.learner}`, state.deckId);
+  } catch {}
+  loadDashboard({ quiet: true });
 });
+$("new-deck-button").addEventListener("click", () => {
+  notice("deck-error", "");
+  $("deck-dialog").showModal();
+});
+$("deck-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const name = $("deck-name").value.trim();
+  if (!name || $("save-deck").disabled) return;
+  $("save-deck").disabled = true;
+  notice("deck-error", "");
+  try {
+    const deck = await request("/decks", { method: "POST", body: { name } });
+    state.deckId = deck.id;
+    try {
+      localStorage.setItem(`mnemo.deck.${state.learner}`, deck.id);
+    } catch {}
+    $("deck-dialog").close();
+    $("deck-form").reset();
+    await loadDashboard({ quiet: true });
+  } catch (error) {
+    notice(
+      "deck-error",
+      error.status === 409
+        ? "Já existe um baralho com esse nome."
+        : error.message,
+    );
+  } finally {
+    $("save-deck").disabled = false;
+  }
+});
+let editorAudioUrl;
+function clearEditorAudio() {
+  $("audio-preview").pause();
+  $("audio-preview").removeAttribute("src");
+  $("audio-preview").load();
+  if (editorAudioUrl) URL.revokeObjectURL(editorAudioUrl);
+  editorAudioUrl = null;
+  $("audio-preview").hidden = true;
+  $("remove-audio").hidden = true;
+  $("phrase-audio").value = "";
+}
+$("phrase-audio").addEventListener("change", () => {
+  const file = $("phrase-audio").files[0];
+  $("audio-preview").pause();
+  if (editorAudioUrl) URL.revokeObjectURL(editorAudioUrl);
+  if (!file) {
+    clearEditorAudio();
+    return;
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    notice("form-error", "O áudio deve ter no máximo 10 MB.");
+    clearEditorAudio();
+    return;
+  }
+  notice("form-error", "");
+  editorAudioUrl = URL.createObjectURL(file);
+  $("audio-preview").src = editorAudioUrl;
+  $("audio-preview").hidden = false;
+  $("remove-audio").hidden = false;
+});
+$("remove-audio").addEventListener("click", clearEditorAudio);
+$("phrase-dialog").addEventListener("close", () => $("audio-preview").pause());
+$("phrase-form").addEventListener("reset", clearEditorAudio);
+window.addEventListener("pagehide", stopAudio);
+
 updateProfile();
 loadDashboard();
 // Keep newly due reviews visible without interrupting a session or an open form.
