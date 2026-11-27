@@ -116,7 +116,15 @@ impl App {
         let ready: Value = engine.call("health", None, json!({})).await.unwrap();
         assert!(ready["engine"].as_str().unwrap().starts_with("anki/"));
         Self {
-            router: router(AppState::new(engine.clone(), KEY).unwrap()),
+            router: router(AppState::new(engine.clone(), KEY).unwrap().with_speech(
+                mnemo::speech::Speech::new(
+                    PathBuf::from(concat!(
+                        env!("CARGO_MANIFEST_DIR"),
+                        "/tests/fixtures/python_with_speech.py"
+                    )),
+                    directory.path().join("speech-cache"),
+                ),
+            )),
             engine,
             _directory: directory,
         }
@@ -492,6 +500,10 @@ async fn openapi_describes_all_existing_operations_and_their_client_contracts() 
     assert_eq!(status, StatusCode::OK);
     let paths = doc["paths"].as_object().unwrap();
     let operations = [
+        ("/v1/speech/voices", "get"),
+        ("/v1/speech/preview", "post"),
+        ("/v1/learners/{learner}/decks/{id}/speech", "patch"),
+        ("/v1/learners/{learner}/notes/{id}/audio", "post"),
         ("/v1/engine", "get"),
         ("/v1/learners/{learner}/dashboard", "get"),
         ("/v1/learners/{learner}/decks", "get"),
@@ -762,5 +774,129 @@ async fn container_browser_access_keeps_host_origin_and_client_checks() {
             "host={host} origin={origin} client={client}"
         );
     }
+    app.close().await;
+}
+
+#[tokio::test]
+async fn generated_audio_is_native_media_and_regeneration_preserves_progress() {
+    let app = App::new().await;
+    let (status, phrase)=call(&app.router,"POST","/v1/learners/alice/phrases",json!({"question":"Generated phrase","answer":"Frase gerada","speech":{"voice":"en-US-AvaNeural","rate":-15}}),None).await;
+    assert_eq!(status, StatusCode::CREATED, "{phrase}");
+    let card = phrase["card"]["id"].as_str().unwrap();
+    let note = phrase["note"]["id"].as_str().unwrap();
+    let path = format!("/v1/learners/alice/notes/{note}/audio");
+    async fn media(app: &Router, path: &str) -> Vec<u8> {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .header("authorization", format!("Bearer {KEY}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["content-type"], "audio/mpeg");
+        to_bytes(response.into_body(), 1024 * 1024)
+            .await
+            .unwrap()
+            .to_vec()
+    }
+    let initial = media(&app.router, &path).await;
+    answer(&app.router, card, "again", "before-regenerate").await;
+    let (status, replaced) = call(
+        &app.router,
+        "POST",
+        &path,
+        json!({"voice":"en-GB-SoniaNeural","rate":0}),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{replaced}");
+    assert_ne!(initial, media(&app.router, &path).await);
+    let (_, current) = call(
+        &app.router,
+        "GET",
+        &format!("/v1/learners/alice/cards/{card}"),
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(current["version"], 1);
+    let (status, _) = call(
+        &app.router,
+        "POST",
+        &format!("/v1/learners/bob/notes/{note}/audio"),
+        json!({"voice":"en-US-AvaNeural"}),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    app.close().await;
+}
+
+#[tokio::test]
+async fn speech_failure_is_retryable_without_partial_notes_and_duplicates_are_checked_first() {
+    let app = App::new().await;
+    let body = json!({"question":"Speech unavailable please","answer":"Resposta","speech":{"voice":"en-US-AvaNeural"}});
+    let (status, error) = call(
+        &app.router,
+        "POST",
+        "/v1/learners/alice/phrases",
+        body,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{error}");
+    assert_eq!(error["error"]["code"], "speech_unavailable");
+    let (_, dashboard) = call(
+        &app.router,
+        "GET",
+        "/v1/learners/alice/dashboard",
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(dashboard["phrases"], 0);
+    create(&app.router, "alice", "Speech unavailable please").await;
+    let (status,error)=call(&app.router,"POST","/v1/learners/alice/phrases",json!({"question":"Speech unavailable please","answer":"Resposta","speech":{"voice":"en-US-AvaNeural"}}),None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(error["error"]["code"], "duplicate_phrase");
+    app.close().await;
+}
+
+#[tokio::test]
+async fn slow_speech_does_not_block_native_review_actor() {
+    let app = App::new().await;
+    let phrase = create(&app.router, "alice", "A card to review").await;
+    let router = app.router.clone();
+    let request = tokio::spawn(async move {
+        call(&router,"POST","/v1/learners/alice/phrases",json!({"question":"Slow speech test","answer":"Resposta","speech":{"voice":"en-US-AvaNeural"}}),None).await
+    });
+    let cache = app._directory.path().join("speech-cache");
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !cache.join("paused").exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("Speech did not reach the fixture barrier");
+    let review = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        answer(
+            &app.router,
+            phrase["card"]["id"].as_str().unwrap(),
+            "again",
+            "during-synthesis",
+        ),
+    )
+    .await
+    .expect("Speech blocked the Anki actor");
+    assert_eq!(review["version"], 1);
+    std::fs::write(cache.join("release"), "").unwrap();
+    let (status, response) = request.await.unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{response}");
     app.close().await;
 }

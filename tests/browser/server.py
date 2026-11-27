@@ -32,6 +32,7 @@ with tempfile.TemporaryDirectory(prefix="mnemo-browser-") as directory:
         env={
             **os.environ,
             "MNEMO_DATA_DIR": directory,
+            "MNEMO_PYTHON": str(Path("tests/fixtures/python_with_speech.py").resolve()),
             "MNEMO_API_KEY": "browser-test-key-with-at-least-32-characters",
             "MNEMO_BIND": "127.0.0.1:" + os.environ.get("MNEMO_TEST_PORT", "3211"),
         },

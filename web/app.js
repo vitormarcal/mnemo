@@ -78,12 +78,22 @@ class RequestError extends Error {
 
 async function request(
   path,
-  { method = "GET", body, key, raw = false, signal } = {},
+  {
+    method = "GET",
+    body,
+    key,
+    raw = false,
+    signal,
+    global = false,
+    timeout = 15000,
+  } = {},
 ) {
   let response;
   try {
     response = await fetch(
-      `/web-api/learners/${encodeURIComponent(state.learner)}${path}`,
+      global
+        ? `/web-api${path}`
+        : `/web-api/learners/${encodeURIComponent(state.learner)}${path}`,
       {
         method,
         headers: {
@@ -97,8 +107,8 @@ async function request(
           ? { body: body instanceof FormData ? body : JSON.stringify(body) }
           : {}),
         signal: signal
-          ? AbortSignal.any([signal, AbortSignal.timeout(15000)])
-          : AbortSignal.timeout(15000),
+          ? AbortSignal.any([signal, AbortSignal.timeout(timeout)])
+          : AbortSignal.timeout(timeout),
       },
     );
   } catch (error) {
@@ -120,6 +130,13 @@ async function request(
   }
   if (!response.ok) {
     const messagesByCode = {
+      speech_unavailable:
+        "Não foi possível gerar áudio agora. Tente novamente ou anexe um arquivo.",
+      speech_busy: "Há áudios sendo gerados. Tente novamente em instantes.",
+      voice_unavailable: "Essa voz não está disponível. Escolha outra voz.",
+      invalid_speech: "Confira a voz, a velocidade e o texto da frase.",
+      audio_changed:
+        "O áudio mudou em outra sessão. Atualize a lista e tente novamente.",
       duplicate_phrase: "Essa frase já está cadastrada neste perfil.",
     };
     const messages = {
@@ -244,7 +261,18 @@ function renderLibrary(items) {
         move.disabled = false;
       }
     });
-    row.append(text, move, badge);
+    const audioAction = element(
+      "button",
+      "text-button phrase-audio-action",
+      phrase.note.content.audio_url ? "Trocar áudio" : "Gerar áudio",
+    );
+    audioAction.type = "button";
+    audioAction.addEventListener("click", () =>
+      speechUi.openRegenerate(phrase),
+    );
+    const actions = element("div", "phrase-actions");
+    actions.append(move, audioAction);
+    row.append(text, actions, badge);
     fragment.append(row);
   }
   $("phrase-list").replaceChildren(fragment);
@@ -762,14 +790,25 @@ function openPhraseDialog() {
   notice("form-error", "");
   $("phrase-dialog").showModal();
   schedulePhraseCheck(0);
+  speechUi.openEditor();
 }
 $("add-button").addEventListener("click", openPhraseDialog);
 $("empty-add-button").addEventListener("click", openPhraseDialog);
 for (const button of document.querySelectorAll("[data-close]"))
-  button.addEventListener("click", () => $(button.dataset.close).close());
+  button.addEventListener("click", () => {
+    if (
+      speechUi.canClose(button.dataset.close) &&
+      !(button.dataset.close === "phrase-dialog" && phraseSaving)
+    )
+      $(button.dataset.close).close();
+  });
 for (const dialog of document.querySelectorAll("dialog"))
   dialog.addEventListener("click", (event) => {
-    if (event.target === dialog) {
+    if (
+      event.target === dialog &&
+      speechUi.canClose(dialog.id) &&
+      !(dialog.id === "phrase-dialog" && phraseSaving)
+    ) {
       const box = dialog.getBoundingClientRect();
       if (
         event.clientX < box.left ||
@@ -791,12 +830,22 @@ $("phrase-form").addEventListener("submit", async (event) => {
     return;
   }
   phraseSaving = true;
+  const speech = speechUi.creationSettings();
+  if (speech) values.set("speech", JSON.stringify(speech));
+  $("phrase-fields").disabled = true;
+  $("save-phrase").firstChild.textContent = speech
+    ? "Gerando áudio… "
+    : "Salvando… ";
   clearPhraseCheck();
   notice("form-error", "");
   try {
     values.set("question", question);
     values.set("answer", answer);
-    await request("/phrases/upload", { method: "POST", body: values });
+    await request("/phrases/upload", {
+      method: "POST",
+      body: values,
+      timeout: 60000,
+    });
     $("phrase-dialog").close();
     $("phrase-form").reset();
     await loadDashboard();
@@ -806,6 +855,8 @@ $("phrase-form").addEventListener("submit", async (event) => {
     else notice("form-error", error.message);
   } finally {
     phraseSaving = false;
+    $("phrase-fields").disabled = false;
+    $("save-phrase").firstChild.textContent = "Adicionar frase ";
     syncPhraseSaveButton();
   }
 });
@@ -969,6 +1020,7 @@ function clearEditorAudio() {
   $("audio-preview").hidden = true;
   $("remove-audio").hidden = true;
   $("phrase-audio").value = "";
+  speechUi.uploadChanged();
 }
 $("phrase-audio").addEventListener("change", () => {
   const file = $("phrase-audio").files[0];
@@ -994,6 +1046,17 @@ $("phrase-dialog").addEventListener("close", () => $("audio-preview").pause());
 $("phrase-form").addEventListener("reset", clearEditorAudio);
 window.addEventListener("pagehide", stopAudio);
 
+speechUi.init({
+  request,
+  decks: () => state.data?.decks || [],
+  deck: () => state.deckId,
+  learner: () => state.learner,
+  refresh: loadDashboard,
+  toast,
+});
+$("phrase-dialog").addEventListener("cancel", (event) => {
+  if (phraseSaving) event.preventDefault();
+});
 updateProfile();
 loadDashboard();
 // Keep newly due reviews visible without interrupting a session or an open form.

@@ -269,3 +269,130 @@ test("library paginates and periodic statistics refresh preserves the loaded pag
   await expect(page.locator(".phrase-row")).toHaveCount(120);
   expect(libraryRequests).toBe(3);
 });
+
+test("speech defaults, preview, automatic media and regeneration preserve the review history", async ({
+  page,
+}) => {
+  await open(page);
+  await page.locator("#voice-settings-button").click();
+  await expect(page.locator("#speech-voice option")).toHaveCount(3);
+  await page.locator("#speech-voice").selectOption("en-GB-SoniaNeural");
+  await page.locator("#speech-rate").selectOption("-15");
+  await page.locator("#speech-preview-button").click();
+  await expect(page.locator("#speech-preview")).toBeVisible();
+  await expect
+    .poll(() =>
+      page.locator("#speech-preview").evaluate((audio) => audio.duration || 0),
+    )
+    .toBeGreaterThan(0);
+  await page.locator("#speech-save").click();
+  await expect(page.locator("#speech-dialog")).toBeHidden();
+  await page.locator("#add-button").click();
+  await expect(page.locator("#phrase-voice")).toHaveValue("en-GB-SoniaNeural");
+  await expect(page.locator("#phrase-rate")).toHaveValue("-15");
+  await page.locator("#phrase-question").fill("A phrase with a natural voice.");
+  await page.locator("#phrase-answer").fill("Uma frase com voz natural.");
+  await page.locator("#phrase-voice").selectOption("en-US-AndrewNeural");
+  await page.locator("#preview-voice").click();
+  await expect(page.locator("#tts-editor-preview")).toBeVisible();
+  const created = page.waitForResponse((response) =>
+    response.url().endsWith("/phrases/upload"),
+  );
+  await page.locator("#save-phrase").click();
+  const phrase = await (await created).json();
+  await expect(page.locator("#phrase-dialog")).toBeHidden();
+  const audioPath = phrase.note.content.audio_url.replace("/v1/", "/web-api/");
+  const cardPath = audioPath.replace(
+    /\/notes\/\d+\/audio$/,
+    `/cards/${phrase.card.id}`,
+  );
+  const headers = { "X-Mnemo-Client": "web" };
+  const original = await (
+    await page.request.get(audioPath, { headers })
+  ).body();
+  await page.locator("#start-button").click();
+  await answer(page, "again");
+  await page.locator("#back-button").click();
+  const before = await (await page.request.get(cardPath, { headers })).json();
+  expect(before.version).toBe(1);
+  await page.locator("#voice-settings-button").click();
+  await page.locator("#speech-voice").selectOption("en-US-AvaNeural");
+  await page.locator("#speech-rate").selectOption("0");
+  await page.locator("#speech-save").click();
+  await expect(page.locator("#speech-dialog")).toBeHidden();
+  expect(await (await page.request.get(audioPath, { headers })).body()).toEqual(
+    original,
+  );
+  await page.getByRole("button", { name: "Trocar áudio", exact: true }).click();
+  await page.locator("#speech-voice").selectOption("en-GB-SoniaNeural");
+  await page.locator("#speech-save").click();
+  await expect(page.locator("#speech-dialog")).toBeHidden();
+  expect(
+    await (await page.request.get(audioPath, { headers })).body(),
+  ).not.toEqual(original);
+  expect(await (await page.request.get(cardPath, { headers })).json()).toEqual(
+    before,
+  );
+  await page.reload();
+  await page.locator("#voice-settings-button").click();
+  await expect(page.locator("#speech-voice")).toHaveValue("en-US-AvaNeural");
+  await expect(page.locator("#speech-rate")).toHaveValue("0");
+});
+
+test("speech failure preserves the form and manual uploads override generation", async ({
+  page,
+}) => {
+  await open(page);
+  await page.locator("#add-button").click();
+  await page.locator("#phrase-question").fill("Speech unavailable example");
+  await page.locator("#phrase-answer").fill("Resposta preservada");
+  await page.locator("#save-phrase").click();
+  await expect(page.locator("#form-error")).toContainText(
+    "Não foi possível gerar áudio",
+  );
+  await expect(page.locator("#phrase-question")).toHaveValue(
+    "Speech unavailable example",
+  );
+  await expect(page.locator("#phrase-answer")).toHaveValue(
+    "Resposta preservada",
+  );
+  await page.locator("#generate-audio").uncheck();
+  await page.locator("#save-phrase").click();
+  await expect(page.locator("#phrase-dialog")).toBeHidden();
+  await expect(page.locator("#phrase-count")).toHaveText("1");
+  await page.locator("#add-button").click();
+  await page.locator("#generate-audio").check();
+  await page
+    .locator("#phrase-question")
+    .fill("Speech unavailable uploaded example");
+  await page.locator("#phrase-answer").fill("Áudio anexado");
+  await page
+    .locator("#phrase-audio")
+    .setInputFiles("tests/fixtures/speech.mp3");
+  await expect(page.locator("#speech-editor-controls")).toBeHidden();
+  await expect(page.locator("#generate-audio")).toBeDisabled();
+  await page.locator("#save-phrase").click();
+  await expect(page.locator("#phrase-dialog")).toBeHidden();
+  await expect(page.locator("#phrase-count")).toHaveText("2");
+});
+
+test("voice catalog still populates if the user types while it is loading", async ({
+  page,
+}) => {
+  await open(page);
+  let release;
+  const barrier = new Promise((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/speech/voices", async (route) => {
+    const response = await route.fetch();
+    await barrier;
+    await route.fulfill({ response });
+  });
+  await page.locator("#add-button").click();
+  await page.locator("#phrase-question").fill("Typing while voices load");
+  release();
+  await expect(page.locator("#phrase-voice option")).toHaveCount(3);
+  await page.locator("#phrase-voice").selectOption("en-GB-SoniaNeural");
+  await expect(page.locator("#phrase-voice")).toHaveValue("en-GB-SoniaNeural");
+});

@@ -19,6 +19,12 @@ pub const MAX_AUDIO: usize = 10 * 1024 * 1024;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/engine", get(engine_info))
+        .route("/speech/voices", get(voices))
+        .route("/speech/preview", post(speech_preview))
+        .route(
+            "/learners/{learner}/decks/{id}/speech",
+            axum::routing::patch(deck_speech),
+        )
         .route("/learners/{learner}/dashboard", get(dashboard))
         .route("/learners/{learner}/decks", get(decks).post(create_deck))
         .route(
@@ -43,7 +49,10 @@ pub fn routes() -> Router<AppState> {
             axum::routing::patch(move_card),
         )
         .route("/learners/{learner}/notes/{id}", get(note))
-        .route("/learners/{learner}/notes/{id}/audio", get(audio))
+        .route(
+            "/learners/{learner}/notes/{id}/audio",
+            get(audio).post(regenerate_audio),
+        )
 }
 
 pub struct ApiJson<T>(pub T);
@@ -154,7 +163,7 @@ pub async fn list_phrases(
     })).await?))
 }
 
-#[utoipa::path(post,path="/v1/learners/{learner}/phrases",params(("learner"=String,Path)),request_body=NewPhrase,responses((status=201,body=Phrase),(status=409,body=crate::error::ErrorBody),(status=422,body=crate::error::ErrorBody),(status=401,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+#[utoipa::path(post,path="/v1/learners/{learner}/phrases",params(("learner"=String,Path)),request_body=NewPhrase,responses((status=201,body=Phrase),(status=409,body=crate::error::ErrorBody),(status=422,body=crate::error::ErrorBody),(status=401,body=crate::error::ErrorBody),(status=503,body=crate::error::ErrorBody)),security(("bearer"=[])))]
 pub async fn create_phrase(
     State(state): State<AppState>,
     ApiPath(learner): ApiPath<String>,
@@ -162,17 +171,58 @@ pub async fn create_phrase(
 ) -> Result<(StatusCode, Json<Phrase>), ApiError> {
     Ok((
         StatusCode::CREATED,
-        Json(
-            state
-                .engine
-                .call(
-                    "create_phrase",
-                    Some(&learner),
-                    serde_json::to_value(input).map_err(ApiError::internal)?,
-                )
-                .await?,
-        ),
+        Json(create_with_audio(&state, &learner, input, None).await?),
     ))
+}
+
+async fn create_with_audio(
+    state: &AppState,
+    learner: &str,
+    mut input: NewPhrase,
+    mut audio: Option<Value>,
+) -> Result<Phrase, ApiError> {
+    let speech = input.speech.take();
+    let mut args = serde_json::to_value(&input).map_err(ApiError::internal)?;
+    args.as_object_mut().unwrap().remove("speech");
+    if audio.is_none()
+        && let Some(settings) = speech
+    {
+        let _: Value = state
+            .engine
+            .call("prepare_phrase", Some(learner), args.clone())
+            .await?;
+        audio = Some(synthesize(state, &input.question, settings).await?);
+    }
+    if let Some(audio) = audio {
+        args["audio"] = audio;
+    }
+    state
+        .engine
+        .call("create_phrase", Some(learner), args)
+        .await
+}
+
+fn speech_service(state: &AppState) -> Result<&crate::speech::Speech, ApiError> {
+    state.speech.as_ref().ok_or_else(|| {
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "speech_unavailable",
+            "Speech generation is not configured",
+        )
+    })
+}
+
+async fn synthesize(
+    state: &AppState,
+    text: &str,
+    settings: SpeechSettings,
+) -> Result<Value, ApiError> {
+    speech_service(state)?
+        .call(
+            "synthesize",
+            json!({"text":text,"voice":settings.voice,"rate":settings.rate}),
+        )
+        .await
 }
 
 #[utoipa::path(post,path="/v1/learners/{learner}/phrases/check",params(("learner"=String,Path)),request_body=PhraseCheckInput,responses((status=200,body=PhraseCheck),(status=401,body=crate::error::ErrorBody),(status=422,body=crate::error::ErrorBody)),security(("bearer"=[])))]
@@ -200,6 +250,8 @@ pub struct MultipartPhrase {
     answer: String,
     deck_id: Option<String>,
     external_id: Option<String>,
+    /// JSON string with voice and rate. Uploaded audio takes precedence.
+    speech: Option<String>,
     #[schema(value_type=String,format=Binary)]
     audio: Option<String>,
 }
@@ -231,7 +283,7 @@ pub fn audio_type(data: &[u8]) -> Result<&'static str, ApiError> {
     }
 }
 
-#[utoipa::path(post,path="/v1/learners/{learner}/phrases/upload",params(("learner"=String,Path)),request_body(content=MultipartPhrase,content_type="multipart/form-data"),responses((status=201,body=Phrase),(status=409,body=crate::error::ErrorBody),(status=413,body=crate::error::ErrorBody),(status=422,body=crate::error::ErrorBody),(status=401,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+#[utoipa::path(post,path="/v1/learners/{learner}/phrases/upload",params(("learner"=String,Path)),request_body(content=MultipartPhrase,content_type="multipart/form-data"),responses((status=201,body=Phrase),(status=409,body=crate::error::ErrorBody),(status=413,body=crate::error::ErrorBody),(status=422,body=crate::error::ErrorBody),(status=401,body=crate::error::ErrorBody),(status=503,body=crate::error::ErrorBody)),security(("bearer"=[])))]
 pub async fn upload_phrase(
     State(state): State<AppState>,
     ApiPath(learner): ApiPath<String>,
@@ -259,7 +311,9 @@ pub async fn upload_phrase(
                     json!({"data":STANDARD.encode(&bytes),"content_type":audio_type(&bytes)?}),
                 );
             }
-        } else if ["question", "answer", "deck_id", "external_id"].contains(&name.as_str()) {
+        } else if ["question", "answer", "deck_id", "external_id", "speech"]
+            .contains(&name.as_str())
+        {
             let text = field
                 .text()
                 .await
@@ -269,7 +323,10 @@ pub async fn upload_phrase(
             }
             fields.insert(
                 name.clone(),
-                if ["deck_id", "external_id"].contains(&name.as_str()) && text.is_empty() {
+                if name == "speech" {
+                    serde_json::from_str(&text)
+                        .map_err(|_| ApiError::validation("Invalid speech JSON"))?
+                } else if ["deck_id", "external_id"].contains(&name.as_str()) && text.is_empty() {
                     Value::Null
                 } else {
                     Value::String(text)
@@ -281,18 +338,9 @@ pub async fn upload_phrase(
     }
     let input: NewPhrase = serde_json::from_value(Value::Object(fields))
         .map_err(|e| ApiError::validation(e.to_string()))?;
-    let mut args = serde_json::to_value(input).map_err(ApiError::internal)?;
-    if let Some(audio) = audio {
-        args["audio"] = audio;
-    }
     Ok((
         StatusCode::CREATED,
-        Json(
-            state
-                .engine
-                .call("create_phrase", Some(&learner), args)
-                .await?,
-        ),
+        Json(create_with_audio(&state, &learner, input, audio).await?),
     ))
 }
 
@@ -448,6 +496,10 @@ pub async fn audio(
         .engine
         .call("audio", Some(&learner), json!({"note_id":id}))
         .await?;
+    audio_response(data)
+}
+
+fn audio_response(data: Value) -> Result<Response, ApiError> {
     let bytes = STANDARD
         .decode(
             data["data"]
@@ -467,4 +519,66 @@ pub async fn audio(
         bytes,
     )
         .into_response())
+}
+
+#[utoipa::path(get,path="/v1/speech/voices",responses((status=200,body=Vec<Voice>),(status=401,body=crate::error::ErrorBody),(status=503,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+pub async fn voices(State(state): State<AppState>) -> Result<Json<Vec<Voice>>, ApiError> {
+    Ok(Json(
+        speech_service(&state)?.call("voices", json!({})).await?,
+    ))
+}
+
+#[utoipa::path(post,path="/v1/speech/preview",request_body=SpeechPreview,responses((status=200,description="MP3 preview",content_type="audio/mpeg"),(status=401,body=crate::error::ErrorBody),(status=422,body=crate::error::ErrorBody),(status=503,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+pub async fn speech_preview(
+    State(state): State<AppState>,
+    ApiJson(input): ApiJson<SpeechPreview>,
+) -> Result<Response, ApiError> {
+    audio_response(
+        synthesize(
+            &state,
+            &input.text,
+            SpeechSettings {
+                voice: input.voice,
+                rate: input.rate,
+            },
+        )
+        .await?,
+    )
+}
+
+#[utoipa::path(patch,path="/v1/learners/{learner}/decks/{id}/speech",params(("learner"=String,Path),("id"=String,Path)),request_body=SpeechSettings,responses((status=200,body=SpeechSettings),(status=401,body=crate::error::ErrorBody),(status=404,body=crate::error::ErrorBody),(status=422,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+pub async fn deck_speech(
+    State(state): State<AppState>,
+    ApiPath((learner, id)): ApiPath<(String, String)>,
+    ApiJson(input): ApiJson<SpeechSettings>,
+) -> Result<Json<SpeechSettings>, ApiError> {
+    Ok(Json(
+        state
+            .engine
+            .call(
+                "speech_settings",
+                Some(&learner),
+                json!({"deck_id":id,"voice":input.voice,"rate":input.rate}),
+            )
+            .await?,
+    ))
+}
+
+#[utoipa::path(post,path="/v1/learners/{learner}/notes/{id}/audio",params(("learner"=String,Path),("id"=String,Path)),request_body=SpeechSettings,responses((status=200,body=Note),(status=401,body=crate::error::ErrorBody),(status=404,body=crate::error::ErrorBody),(status=409,body=crate::error::ErrorBody),(status=422,body=crate::error::ErrorBody),(status=503,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+pub async fn regenerate_audio(
+    State(state): State<AppState>,
+    ApiPath((learner, id)): ApiPath<(String, String)>,
+    ApiJson(input): ApiJson<SpeechSettings>,
+) -> Result<Json<Note>, ApiError> {
+    let context: Value = state
+        .engine
+        .call("audio_context", Some(&learner), json!({"note_id":id}))
+        .await?;
+    let audio = synthesize(
+        &state,
+        context["question"].as_str().unwrap_or_default(),
+        input,
+    )
+    .await?;
+    Ok(Json(state.engine.call("replace_audio",Some(&learner),json!({"note_id":id,"question":context["question"],"expected_audio":context["expected_audio"],"audio":audio})).await?))
 }

@@ -50,6 +50,7 @@ pub struct Phrase {
 pub struct Deck {
     pub id: String,
     pub name: String,
+    pub speech: SpeechSettings,
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -123,6 +124,7 @@ pub struct ReviewInput {
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewPhrase {
+    pub speech: Option<SpeechSettings>,
     pub question: String,
     pub answer: String,
     pub deck_id: Option<String>,
@@ -210,4 +212,29 @@ pub struct LibraryQuery {
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ExamplesResult {
     pub added: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SpeechSettings {
+    pub voice: String,
+    #[serde(default)]
+    pub rate: i16,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SpeechPreview {
+    pub text: String,
+    pub voice: String,
+    #[serde(default)]
+    pub rate: i16,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct Voice {
+    pub id: String,
+    pub name: String,
+    pub locale: String,
+    pub gender: String,
 }

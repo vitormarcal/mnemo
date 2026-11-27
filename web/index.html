@@ -11,6 +11,7 @@
     <title>Mnemo · Seu espaço de revisão</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/assets/app.css" />
+    <script src="/assets/speech.js" defer></script>
     <script src="/assets/app.js" defer></script>
   </head>
   <body>
@@ -43,7 +44,9 @@
           ><select id="deck-select">
             <option value="">Todos os baralhos</option></select
           ><button class="button secondary" id="new-deck-button">
-            + Novo baralho
+            + Novo baralho</button
+          ><button class="button secondary" id="voice-settings-button">
+            Voz do baralho
           </button>
         </div>
       </div>
@@ -232,46 +235,80 @@
             ×
           </button>
         </div>
-        <label for="phrase-deck">Baralho</label
-        ><select id="phrase-deck" name="deck_id"></select>
-        <label for="phrase-question">Frase original</label
-        ><textarea
-          id="phrase-question"
-          aria-describedby="phrase-check"
-          name="question"
-          rows="3"
-          maxlength="2000"
-          placeholder="Frase original"
-          required
-        ></textarea>
-        <p
-          id="phrase-check"
-          class="field-check"
-          role="status"
-          aria-live="polite"
-          hidden
-        ></p>
-        <label for="phrase-answer">Tradução ou resposta</label
-        ><textarea
-          id="phrase-answer"
-          name="answer"
-          rows="3"
-          maxlength="2000"
-          placeholder="Tradução ou resposta"
-          required
-        ></textarea>
-        <label for="phrase-audio">Áudio (opcional)</label
-        ><input
-          type="file"
-          id="phrase-audio"
-          name="audio"
-          accept="audio/*,.m4a,.flac,.webm"
-        />
-        <p class="field-help">Até 10 MB. Sem arquivo, usar voz do navegador.</p>
-        <audio id="audio-preview" controls hidden></audio
-        ><button type="button" id="remove-audio" class="text-button" hidden>
-          Remover áudio
-        </button>
+        <fieldset id="phrase-fields" class="plain-fields">
+          <label for="phrase-deck">Baralho</label
+          ><select id="phrase-deck" name="deck_id"></select>
+          <label for="phrase-question">Frase original</label
+          ><textarea
+            id="phrase-question"
+            aria-describedby="phrase-check"
+            name="question"
+            rows="3"
+            maxlength="2000"
+            placeholder="Frase original"
+            required
+          ></textarea>
+          <p
+            id="phrase-check"
+            class="field-check"
+            role="status"
+            aria-live="polite"
+            hidden
+          ></p>
+          <label for="phrase-answer">Tradução ou resposta</label
+          ><textarea
+            id="phrase-answer"
+            name="answer"
+            rows="3"
+            maxlength="2000"
+            placeholder="Tradução ou resposta"
+            required
+          ></textarea>
+          <label class="checkbox-label"
+            ><input id="generate-audio" type="checkbox" checked /> Gerar áudio
+            automaticamente</label
+          >
+          <fieldset id="speech-editor-controls" class="plain-fields">
+            <div class="speech-options">
+              <div>
+                <label for="phrase-voice">Voz</label
+                ><select id="phrase-voice"></select>
+              </div>
+              <div>
+                <label for="phrase-rate">Velocidade</label
+                ><select id="phrase-rate">
+                  <option value="0">Normal</option>
+                  <option value="-15">Um pouco mais lenta</option>
+                  <option value="-25">Lenta</option>
+                </select>
+              </div>
+            </div>
+            <button type="button" class="button secondary" id="preview-voice">
+              Ouvir prévia
+            </button>
+            <audio id="tts-editor-preview" controls hidden></audio>
+          </fieldset>
+          <p
+            id="speech-editor-error"
+            class="field-check"
+            role="status"
+            hidden
+          ></p>
+          <label for="phrase-audio">Áudio (opcional)</label
+          ><input
+            type="file"
+            id="phrase-audio"
+            name="audio"
+            accept="audio/*,.m4a,.flac,.webm"
+          />
+          <p class="field-help">
+            Até 10 MB. O arquivo anexado substitui a geração automática.
+          </p>
+          <audio id="audio-preview" controls hidden></audio
+          ><button type="button" id="remove-audio" class="text-button" hidden>
+            Remover áudio
+          </button>
+        </fieldset>
         <p id="form-error" class="notice error" role="alert" hidden></p>
         <div class="dialog-actions">
           <button
@@ -322,6 +359,57 @@
         </div>
       </form>
     </dialog>
+    <dialog id="speech-dialog">
+      <form id="speech-form">
+        <div class="dialog-heading">
+          <h2 id="speech-title">Áudio</h2>
+          <button
+            type="button"
+            class="close-button"
+            data-close="speech-dialog"
+            aria-label="Fechar"
+          >
+            ×
+          </button>
+        </div>
+        <p id="speech-text" class="dialog-description"></p>
+        <fieldset id="speech-fields" class="plain-fields">
+          <div id="speech-deck-field">
+            <label for="speech-deck">Baralho</label
+            ><select id="speech-deck"></select>
+          </div>
+          <label for="speech-voice">Voz</label
+          ><select id="speech-voice"></select>
+          <label for="speech-rate">Velocidade</label
+          ><select id="speech-rate">
+            <option value="0">Normal</option>
+            <option value="-15">Um pouco mais lenta</option>
+            <option value="-25">Lenta</option>
+          </select>
+          <button
+            type="button"
+            id="speech-preview-button"
+            class="button secondary"
+          >
+            Ouvir prévia
+          </button>
+          <audio id="speech-preview" controls hidden></audio>
+        </fieldset>
+        <p id="speech-error" class="notice error" role="status" hidden></p>
+        <div class="dialog-actions">
+          <button
+            type="button"
+            class="button secondary"
+            data-close="speech-dialog"
+          >
+            Cancelar</button
+          ><button id="speech-save" type="submit" class="button primary">
+            Salvar padrão
+          </button>
+        </div>
+      </form>
+    </dialog>
+
     <dialog id="profile-dialog">
       <form id="profile-form">
         <div class="dialog-heading">

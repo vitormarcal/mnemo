@@ -1304,3 +1304,55 @@ input[type="file"]::file-selector-button {
 #phrase-question[aria-invalid="true"]:focus {
   outline-color: #d9909040;
 }
+
+.plain-fields {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.checkbox-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.checkbox-label input {
+  width: auto;
+  margin: 0;
+}
+.speech-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+}
+.speech-options > div {
+  min-width: 0;
+}
+#phrase-voice,
+#speech-voice {
+  width: 100%;
+}
+#tts-editor-preview,
+#speech-preview {
+  display: block;
+  width: 100%;
+  margin-top: 12px;
+}
+.phrase-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+.phrase-audio-action {
+  font-size: 11px;
+  white-space: nowrap;
+}
+@media (max-width: 600px) {
+  .speech-options {
+    grid-template-columns: 1fr;
+  }
+  .phrase-actions {
+    align-items: flex-start;
+  }
+}

@@ -19,8 +19,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let python = env::var_os("MNEMO_PYTHON")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join(".venv/bin/python"));
+    let speech = mnemo::speech::Speech::new(python.clone(), data.join("speech-cache"));
     let engine = Engine::start(data, python);
-    let mut state = AppState::new(engine.clone(), &key)?;
+    let mut state = AppState::new(engine.clone(), &key)?.with_speech(speech);
     let container_web: bool = env::var("MNEMO_WEB_ALLOW_NON_LOOPBACK")
         .unwrap_or_else(|_| "false".into())
         .parse()

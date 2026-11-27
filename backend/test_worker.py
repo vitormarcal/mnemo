@@ -324,6 +324,63 @@ class AnkiBackendTests(unittest.TestCase):
         )
         self.assertEqual(result["version"], 1)
 
+    def test_voice_defaults_persist_per_deck_and_do_not_modify_existing_media(self):
+        first = self.call("decks")[0]
+        second = self.call("create_deck", name="Outro")
+        phrase = self.phrase(
+            audio={
+                "data": base64.b64encode(b"ID3original").decode(),
+                "content_type": "audio/mpeg",
+            }
+        )
+        self.call(
+            "speech_settings", deck_id=first["id"], voice="en-GB-SoniaNeural", rate=-15
+        )
+        self.backend.close()
+        self.backend = Backend(self.directory.name)
+        decks = {deck["id"]: deck for deck in self.call("decks")}
+        self.assertEqual(
+            decks[first["id"]]["speech"], {"voice": "en-GB-SoniaNeural", "rate": -15}
+        )
+        self.assertEqual(
+            decks[second["id"]]["speech"], {"voice": "en-US-AvaNeural", "rate": 0}
+        )
+        self.assertEqual(
+            base64.b64decode(self.call("audio", note_id=phrase["note"]["id"])["data"]),
+            b"ID3original",
+        )
+
+    def test_audio_replacement_preserves_reviews_and_rejects_concurrent_changes(self):
+        phrase = self.phrase()
+        card, note = phrase["card"]["id"], phrase["note"]["id"]
+        reviewed = self.answer(card, "again", "before-audio")
+        context = self.call("audio_context", note_id=note)
+        audio = {
+            "data": base64.b64encode(b"ID3generated").decode(),
+            "content_type": "audio/mpeg",
+        }
+        self.call(
+            "replace_audio",
+            note_id=note,
+            question=context["question"],
+            expected_audio=context["expected_audio"],
+            audio=audio,
+        )
+        with self.assertRaises(Error) as conflict:
+            self.call(
+                "replace_audio",
+                note_id=note,
+                question=context["question"],
+                expected_audio=context["expected_audio"],
+                audio=audio,
+            )
+        self.assertEqual(conflict.exception.code, "audio_changed")
+        self.assertEqual(self.call("card", card_id=card), reviewed["card"])
+        self.assertEqual(len(self.call("history", card_id=card)["items"]), 1)
+        self.assertEqual(
+            base64.b64decode(self.call("audio", note_id=note)["data"]), b"ID3generated"
+        )
+
     def test_exclusive_collection_owner(self):
         with self.assertRaises(Error) as owned:
             Backend(self.directory.name)

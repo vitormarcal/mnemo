@@ -114,6 +114,9 @@ class Profile:
                 rating TEXT NOT NULL, interval_seconds INTEGER NOT NULL,
                 response TEXT
             );
+            CREATE TABLE IF NOT EXISTS speech_settings (
+                deck_id INTEGER PRIMARY KEY, voice TEXT NOT NULL, rate INTEGER NOT NULL
+            );
         """)
         if fresh:
             self.col.set_config("fsrs", False)
@@ -157,7 +160,11 @@ class Profile:
     def decks(self):
         prefix = ROOT_DECK + "::"
         return [
-            {"id": str(d.id), "name": d.name[len(prefix) :]}
+            {
+                "id": str(d.id),
+                "name": d.name[len(prefix) :],
+                "speech": self.speech_settings(d.id),
+            }
             for d in self.col.decks.all_names_and_ids()
             if d.name.startswith(prefix)
         ]
@@ -170,7 +177,30 @@ class Profile:
         if self.col.decks.by_name(full):
             raise Error(409, "conflict", "Deck already exists")
         did = self.col.decks.id(full)
-        return {"id": str(did), "name": name}
+        return {"id": str(did), "name": name, "speech": self.speech_settings(did)}
+
+    def speech_settings(self, deck_id):
+        row = self.meta.execute(
+            "SELECT voice,rate FROM speech_settings WHERE deck_id=?",
+            (self.deck(deck_id),),
+        ).fetchone()
+        return dict(row) if row else {"voice": "en-US-AvaNeural", "rate": 0}
+
+    def set_speech_settings(self, deck_id, voice, rate=0):
+        did = self.deck(deck_id)
+        if (
+            not isinstance(voice, str)
+            or not re.fullmatch(r"[A-Za-z0-9-]{1,100}", voice)
+            or not isinstance(rate, int)
+            or isinstance(rate, bool)
+            or not -50 <= rate <= 50
+        ):
+            raise Error(422, "invalid_speech", "Invalid voice or rate")
+        self.meta.execute(
+            "INSERT INTO speech_settings VALUES (?,?,?) ON CONFLICT(deck_id) DO UPDATE SET voice=excluded.voice,rate=excluded.rate",
+            (did, voice, rate),
+        )
+        return self.speech_settings(did)
 
     def get_card(self, card_id):
         try:
@@ -281,9 +311,7 @@ class Profile:
             "engine": ENGINE,
         }
 
-    def create_phrase(
-        self, question, answer, deck_id=None, audio=None, external_id=None
-    ):
+    def prepare_phrase(self, question, answer, deck_id=None, external_id=None):
         question = valid_text(question, "question", 2000, multiline=True)
         answer = valid_text(answer, "answer", 2000, multiline=True)
         if self.check_phrase(question)["exists"]:
@@ -298,6 +326,23 @@ class Profile:
             external_id = valid_text(external_id, "external_id")
             if self.library.external_exists(external_id):
                 raise Error(409, "conflict", "External ID already exists")
+        return {
+            "question": question,
+            "answer": answer,
+            "deck_id": str(did),
+            "external_id": external_id,
+        }
+
+    def create_phrase(
+        self, question, answer, deck_id=None, audio=None, external_id=None
+    ):
+        prepared = self.prepare_phrase(question, answer, deck_id, external_id)
+        question, answer, external_id = (
+            prepared["question"],
+            prepared["answer"],
+            prepared["external_id"],
+        )
+        did = int(prepared["deck_id"])
         filename = None
         try:
             if audio:
@@ -365,6 +410,37 @@ class Profile:
             "data": base64.b64encode(path.read_bytes()).decode(),
             "content_type": types[path.suffix[1:]],
         }
+
+    def audio_context(self, note_id):
+        note = self.get_note(note_id)
+        card = self.get_card(note.card_ids()[0])
+        return {
+            "question": html.unescape(note["Question"]),
+            "expected_audio": note["Audio"],
+            "deck_id": str(card.did),
+        }
+
+    def replace_audio(self, note_id, question, expected_audio, audio):
+        note = self.get_note(note_id)
+        if (
+            html.unescape(note["Question"]) != question
+            or note["Audio"] != expected_audio
+        ):
+            raise Error(
+                409,
+                "audio_changed",
+                "Phrase or audio changed while generating; reload and retry",
+            )
+        data, extension = audio_bytes(audio["data"], audio["content_type"])
+        filename = self.col.media.write_data(f"mnemo-{uuid.uuid4()}.{extension}", data)
+        try:
+            note["Audio"] = f"[sound:{filename}]"
+            self.col.update_note(note)
+        except Exception:
+            self.col.media.trash_files([filename])
+            raise
+        # Keep previous media available for native Anki undo/check-media operations.
+        return self.note_data(note)
 
     def preview(self, card_id, deck_id=None):
         selected = self.select(deck_id)
@@ -543,6 +619,14 @@ class Profile:
 
     def dispatch(self, operation, args):
         self.recover_pending()
+        if operation == "speech_settings":
+            return self.set_speech_settings(**args)
+        if operation == "prepare_phrase":
+            return self.prepare_phrase(**args)
+        if operation == "audio_context":
+            return self.audio_context(args["note_id"])
+        if operation == "replace_audio":
+            return self.replace_audio(**args)
         if operation == "decks":
             return self.decks()
         if operation == "create_deck":

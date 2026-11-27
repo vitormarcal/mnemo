@@ -46,7 +46,8 @@ mise run dev
 ```
 
 Abra **http://127.0.0.1:3000**. A tarefa executa `uv sync --frozen`, compila Rust
-e inicia o worker. Python e suas dependências ficam em `.venv/`.
+e inicia o worker. Python e suas dependências ficam em `.venv/`. A geração de voz usa
+`edge-tts==7.3.1`, já incluído também nas imagens Docker.
 
 ```sh
 mise run fmt
@@ -147,8 +148,8 @@ data/
     profile.json
 ```
 
-O Anki gerencia coleção e mídia. `mnemo.sqlite3` guarda apenas tokens de preview
-e idempotência de transporte. Não há outra cópia do agendamento. O hash evita
+O Anki gerencia coleção e mídia. `mnemo.sqlite3` guarda tokens de preview,
+idempotência de transporte e a preferência de voz/velocidade por baralho. Não há outra cópia do agendamento. O hash evita
 interpretar identificadores de alunos como caminhos.
 
 O worker acessa as coleções sequencialmente no mesmo thread, mantendo até oito
@@ -181,8 +182,11 @@ A chave nunca é enviada ao navegador.
 | Método | Caminho após `/v1` | Função |
 | --- | --- | --- |
 | GET | `/engine` | Versão Anki efetivamente carregada |
+| GET | `/speech/voices` | Catálogo de vozes disponíveis |
+| POST | `/speech/preview` | Gerar ou reutilizar prévia MP3 |
 | GET | `/learners/{learner}/dashboard` | Estatísticas, contagens nativas e baralhos |
 | GET / POST | `/learners/{learner}/decks` | Listar / criar baralhos |
+| PATCH | `/learners/{learner}/decks/{id}/speech` | Salvar voz e velocidade padrão |
 | GET / POST | `/learners/{learner}/phrases` | Listar página / criar nota e cartão Anki |
 | POST | `/learners/{learner}/phrases/check` | Verificar o primeiro campo sem cadastrar |
 | POST | `/learners/{learner}/phrases/upload` | Criar frase com áudio via multipart |
@@ -194,6 +198,7 @@ A chave nunca é enviada ao navegador.
 | PATCH | `/learners/{learner}/cards/{id}/deck` | Mover cartão preservando progresso |
 | GET | `/learners/{learner}/notes/{id}` | Texto e referência de áudio |
 | GET | `/learners/{learner}/notes/{id}/audio` | Baixar mídia com autenticação |
+| POST | `/learners/{learner}/notes/{id}/audio` | Gerar novamente o áudio da nota |
 
 Dashboard, fila e preview aceitam `?deck_id=ID`. Sem filtro, usam a raiz. A fila
 aceita `limit` entre 1 e 100, padrão 100. A seleção respeita limites diários
@@ -215,7 +220,9 @@ após edição offline no Anki Desktop, os índices são reconstruídos.
 
 ### Criar e responder
 
-Criação: envie `question`, `answer`, e opcionalmente `deck_id` e `external_id`.
+Criação: envie `question`, `answer`, e opcionalmente `deck_id`, `external_id` e
+`speech: {"voice":"en-US-AvaNeural","rate":0}`. Sem `speech`, clientes da API
+continuam cadastrando sem geração automática.
 A interface consulta a duplicidade enquanto você digita o primeiro campo,
 após 350 ms sem alterações, e destaca o campo quando encontra uma frase igual.
 Para fazer a mesma consulta pela API, envie apenas `{"question":"..."}` a
@@ -265,17 +272,64 @@ ou M4A. A assinatura é verificada; a reprodução depende do codec do navegador
 O arquivo é gravado com `Collection.media.write_data()` e referenciado pelo
 campo Audio da nota no formato nativo `[sound:...]`.
 
-A interface oferece prévia do arquivo antes de salvar. Sem arquivo, usa a voz
-do navegador em inglês, sem gerar arquivo persistente. JSON comum tem limite de
-256 KiB; o upload possui limite separado para áudio.
+A interface oferece prévia do arquivo antes de salvar. O arquivo anexado tem
+prioridade sobre `speech`. JSON comum tem limite de 256 KiB; o upload possui
+limite separado para áudio.
+
+### Vozes e geração automática
+
+A interface gera o MP3 automaticamente ao salvar uma frase sem arquivo anexado.
+É possível desligar essa opção e usar a voz do navegador como fallback.
+Em **Voz do baralho**, escolha a voz e a velocidade padrão dos próximos áudios;
+isso não altera os arquivos existentes. No cadastro é possível escolher outra
+voz, ouvir uma prévia e ajustar a velocidade. **Trocar áudio** / **Gerar áudio**
+na biblioteca abre o mesmo seletor para uma frase existente. Gerar novamente
+atualiza apenas a mídia da nota, preservando cartão e histórico.
+
+`GET /speech/voices` retorna `id`, `name`, `locale` e `gender`. O catálogo vem do
+serviço Edge, sem lista fixa no frontend. `POST /speech/preview` aceita:
+
+```json
+{"text":"Hello!", "voice":"en-US-AvaNeural", "rate":-15}
+```
+
+A resposta é `audio/mpeg`. `rate` vai de -50 a 50 (percentual; 0 é normal).
+O texto pode ter até 2000 caracteres. O padrão inicial do baralho é Ava em
+inglês americano e velocidade normal. O nome da voz já determina o idioma.
+Para salvar um padrão, envie `voice` e `rate` a `PATCH /decks/{id}/speech`;
+para gerar novamente uma nota, use o mesmo corpo em `POST /notes/{id}/audio`.
+No multipart, `speech` é uma string JSON; no endpoint JSON é um objeto.
+
+A síntese ocorre em um subprocesso separado do ator Anki, com até duas chamadas
+simultâneas, timeout e erros de serviço (`speech_unavailable`, `speech_busy`).
+A frase é validada e verificada por duplicidade antes da geração e novamente
+antes do commit. Se a geração falhar, nenhuma nota parcial é criada, e o
+formulário conserva os dados para tentar novamente ou anexar um arquivo.
+Ao gerar novamente, um conflito de edição retorna `409 audio_changed` e não
+sobrescreve o áudio mais recente. O arquivo anterior fica disponível para a
+verificação de mídia do Anki, que pode limpar os arquivos sem referência.
+
+O cache de prévias fica em `data/speech-cache/`: catálogo por 24 horas (com
+fallback ao catálogo salvo em caso de indisponibilidade) e MP3s por até 7 dias,
+limitados a 256 arquivos / aproximadamente 64 MiB. A chave inclui texto, voz e
+velocidade; ouvir a prévia e salvar reutiliza a mesma geração. Esse cache é
+descartável. Áudios anexados à coleção ficam em `collection.media`, persistem no
+volume Docker e funcionam offline, inclusive no Anki Desktop.
+
+Apenas a geração inicial precisa de internet e envia o texto da frase ao serviço
+Microsoft Edge. A integração é comunitária; pode exigir atualização se o serviço
+mudar. Não requer chave de API nem instalar o navegador Edge. Consulte o
+[projeto edge-tts](https://github.com/rany2/edge-tts).
 
 ## Estrutura
 
 - `src/engine.rs`: processo worker e protocolo privado serializado.
+- `src/speech.rs`: processos TTS fora do ator Anki, com limite de concorrência.
 - `src/api.rs`: HTTP, uploads e validação de transporte.
 - `src/web.rs`: interface e controle de acesso local.
 - `backend/worker.py`: adaptação para as APIs oficiais do Anki.
 - `backend/library.py`: paginação, consultas de leitura e índices derivados.
+- `backend/speech.py`: provider Edge, cache de vozes e de MP3.
 - `backend/test_worker.py`: testes com coleções e revlog nativos.
 - `tests/api.rs`: integração HTTP Rust com o backend real.
 - `web/`: interface sem framework ou build JavaScript.
