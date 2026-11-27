@@ -72,7 +72,6 @@ pub struct Dashboard {
     pub phrases: usize,
     pub unique_words: usize,
     pub next_review_at: Option<String>,
-    pub items: Vec<Phrase>,
     pub decks: Vec<Deck>,
     pub engine: String,
 }
@@ -192,4 +191,23 @@ pub struct EngineInfo {
     pub status: String,
     pub engine: String,
     pub anki_version: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct PhrasePage {
+    pub items: Vec<Phrase>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LibraryQuery {
+    pub deck_id: Option<String>,
+    pub before: Option<String>,
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct ExamplesResult {
+    pub added: bool,
 }

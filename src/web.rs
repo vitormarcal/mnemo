@@ -1,7 +1,7 @@
 use crate::{AppState, api, error::ApiError};
 use axum::{
     Router,
-    extract::{ConnectInfo, Request},
+    extract::{ConnectInfo, Request, State},
     http::{HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{Html, Response},
@@ -9,8 +9,8 @@ use axum::{
 };
 use std::net::SocketAddr;
 
-pub fn routes() -> Router<AppState> {
-    let data = api::routes().route_layer(middleware::from_fn(local_browser_only));
+pub fn routes(state: AppState) -> Router<AppState> {
+    let data = api::routes().route_layer(middleware::from_fn_with_state(state, local_browser_only));
     Router::new()
         .route(
             "/",
@@ -63,11 +63,15 @@ async fn browser_headers(request: Request, next: Next) -> Response {
     response
 }
 
-async fn local_browser_only(request: Request, next: Next) -> Result<Response, ApiError> {
+async fn local_browser_only(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Result<Response, ApiError> {
     let peer = request
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
-        .is_some_and(|p| p.0.ip().is_loopback());
+        .is_some_and(|p| p.0.ip().is_loopback() || state.allow_non_loopback_web);
     let host = request
         .headers()
         .get(header::HOST)

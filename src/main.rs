@@ -20,7 +20,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join(".venv/bin/python"));
     let engine = Engine::start(data, python);
-    let state = AppState::new(engine.clone(), &key)?;
+    let mut state = AppState::new(engine.clone(), &key)?;
+    let container_web: bool = env::var("MNEMO_WEB_ALLOW_NON_LOOPBACK")
+        .unwrap_or_else(|_| "false".into())
+        .parse()
+        .map_err(|_| "MNEMO_WEB_ALLOW_NON_LOOPBACK must be true or false")?;
+    if container_web {
+        state = state.with_container_browser_access();
+    }
     let ready: EngineInfo = engine
         .call("health", None, json!({}))
         .await

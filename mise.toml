@@ -1,4 +1,5 @@
 [tools]
+node = "26.7.0"
 python = "3.13.18"
 rust = { version = "1.100.0", components = "rustfmt,clippy", profile = "minimal" }
 uv = "0.13.10"
@@ -17,12 +18,12 @@ depends = ["backend:sync"]
 run = "cargo run --locked"
 
 [tasks.fmt]
-run = ["cargo fmt --all", "uv run --frozen ruff format backend"]
+run = ["cargo fmt --all", "uv run --frozen ruff format backend tests/fixtures tests/browser"]
 
 [tasks.check]
 description = "Formatação e lint de Rust e Python"
 depends = ["backend:sync"]
-run = ["cargo fmt --all -- --check", "cargo clippy --locked --all-targets -- -D warnings", "uv run --frozen ruff format --check backend", "uv run --frozen ruff check backend"]
+run = ["cargo fmt --all -- --check", "cargo clippy --locked --all-targets -- -D warnings", "uv run --frozen ruff format --check backend tests/fixtures tests/browser", "uv run --frozen ruff check backend tests/fixtures tests/browser"]
 
 [tasks.test]
 description = "Testes com o backend real do Anki em coleções temporárias"
@@ -33,3 +34,30 @@ run = ["uv run --frozen python -m unittest discover -s backend -p 'test_*.py' -v
 description = "Testes HTTP com o backend real do Anki"
 depends = ["backend:sync"]
 run = "cargo test --locked --test api"
+
+[tasks."browser:sync"]
+run = "npm ci --no-audit --no-fund"
+
+[tasks."browser:install"]
+depends = ["browser:sync"]
+run = "npm exec -- playwright install chromium"
+
+[tasks."test:browser"]
+description = "Playwright com servidor real e coleções temporárias"
+depends = ["backend:sync", "browser:sync"]
+run = ["cargo build --locked", "npm test"]
+
+[tasks."docker:build"]
+description = "Compila a imagem final com o backend Anki"
+run = "docker build -t mnemo:local ."
+
+[tasks."docker:dev"]
+description = "Desenvolvimento em Docker com recarga por Compose Watch"
+run = "docker compose -f compose.dev.yaml up --build --watch"
+
+[tasks."docker:down"]
+description = "Para o Compose de desenvolvimento, preservando os dados"
+run = "docker compose -f compose.dev.yaml down"
+
+[tasks."docker:logs"]
+run = "docker compose -f compose.dev.yaml logs -f"

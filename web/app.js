@@ -11,11 +11,16 @@ const state = {
   audioPlayer: null,
   audioLoad: 0,
   data: null,
+  libraryItems: [],
+  libraryCursor: null,
+  libraryToken: 0,
+  libraryLoading: false,
   queue: [],
+  queueCounts: { new: 0, learning: 0, review: 0 },
   answerCount: 0,
   reviewedIds: new Set(),
   completedIds: new Set(),
-  sessionIds: new Set(),
+  sessionTotal: 0,
   screen: "dashboard",
   revealed: false,
   preview: null,
@@ -245,7 +250,67 @@ function renderLibrary(items) {
   $("phrase-list").replaceChildren(fragment);
 }
 
-async function loadDashboard({ quiet = false } = {}) {
+async function loadLibrary({ append = false } = {}) {
+  const token = ++state.libraryToken;
+  const learner = state.learner;
+  const deck = state.deckId;
+  const params = new URLSearchParams({ limit: "50" });
+  if (deck) params.set("deck_id", deck);
+  if (append && state.libraryCursor) params.set("before", state.libraryCursor);
+  state.libraryLoading = true;
+  $("load-more").disabled = true;
+  $("library-loading").hidden = false;
+  notice("library-error", "");
+  $("library-feedback").hidden = true;
+  if (!append) {
+    state.libraryItems = [];
+    state.libraryCursor = null;
+    $("load-more").hidden = true;
+    renderLibrary([]);
+  }
+  try {
+    const page = await request(`/phrases?${params}`);
+    if (
+      token !== state.libraryToken ||
+      learner !== state.learner ||
+      deck !== state.deckId ||
+      state.screen !== "dashboard"
+    )
+      return;
+    state.libraryItems = append
+      ? [...state.libraryItems, ...page.items]
+      : page.items;
+    state.libraryCursor = page.next_cursor;
+    renderLibrary(state.libraryItems);
+    $("load-more").hidden = !page.next_cursor;
+  } catch (error) {
+    if (
+      token === state.libraryToken &&
+      learner === state.learner &&
+      deck === state.deckId
+    ) {
+      notice("library-error", error.message);
+      $("library-feedback").hidden = false;
+    }
+  } finally {
+    if (token === state.libraryToken) {
+      state.libraryLoading = false;
+      $("library-loading").hidden = true;
+      $("load-more").disabled = false;
+    }
+  }
+}
+
+$("load-more").addEventListener("click", () => {
+  if (!state.libraryLoading && state.libraryCursor)
+    loadLibrary({ append: true });
+});
+$("retry-library").addEventListener("click", () => {
+  if (!state.libraryLoading)
+    loadLibrary({ append: Boolean(state.libraryCursor) });
+});
+
+async function loadDashboard({ quiet = false, refreshLibrary = true } = {}) {
   if (!quiet) show("dashboard");
   updateProfile();
   const token = ++state.dashboardToken;
@@ -291,12 +356,11 @@ async function loadDashboard({ quiet = false } = {}) {
       ? "Revisar agora "
       : "Tudo em dia ";
     $("empty-state").hidden = data.phrases > 0;
-    $("library-loading").hidden = true;
     $("next-review").textContent =
       data.next_review_at && !data.pending
         ? `Próxima revisão: ${new Date(data.next_review_at).toLocaleString("pt-BR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`
         : "";
-    renderLibrary(data.items);
+    if (refreshLibrary) await loadLibrary();
   } catch (error) {
     if (
       learner === state.learner &&
@@ -397,12 +461,8 @@ async function loadCard() {
   notice("study-error", "");
   $("retry-preview").hidden = true;
   $("audio-button").classList.remove("speaking");
-  const remaining = state.queue;
-  const newCount = remaining.filter((p) => p.card.state === "new").length;
-  const learning = remaining.filter((p) =>
-    ["learning", "relearning"].includes(p.card.state),
-  ).length;
-  const review = remaining.length - newCount - learning;
+  const { new: newCount, learning, review } = state.queueCounts;
+  const pending = newCount + learning + review;
   $("queue-breakdown").replaceChildren(
     element("span", "", "("),
     element("span", "new", newCount),
@@ -417,8 +477,8 @@ async function loadCard() {
     `${newCount} novas, ${learning} em aprendizagem, ${review} revisões`,
   );
   $("review-position").textContent =
-    `Revisão ${state.answerCount + 1} · ${state.queue.length} ${state.queue.length === 1 ? "pendente" : "pendentes"}`;
-  $("progress-fill").max = Math.max(1, state.sessionIds.size);
+    `Revisão ${state.answerCount + 1} · ${pending} ${pending === 1 ? "pendente" : "pendentes"}`;
+  $("progress-fill").max = Math.max(1, state.sessionTotal);
   $("progress-fill").value = state.completedIds.size;
   renderPrompt();
   renderRatings();
@@ -445,17 +505,19 @@ async function startStudy() {
   $("start-button").disabled = true;
   notice("dashboard-error", "");
   try {
-    const queue = (await request(`/queue${deckFilter()}`)).items;
-    if (!queue.length) {
+    const queue = await request(`/queue${deckFilter()}`);
+    if (!queue.items.length) {
       await loadDashboard();
       toast("Tudo em dia. Volte quando sua próxima revisão chegar.");
       return;
     }
-    state.queue = queue;
+    state.queue = queue.items;
+    state.queueCounts = queue.counts;
     state.answerCount = 0;
     state.reviewedIds = new Set();
     state.completedIds = new Set();
-    state.sessionIds = new Set(queue.map((phrase) => phrase.card.id));
+    state.sessionTotal =
+      queue.counts.new + queue.counts.learning + queue.counts.review;
     show("study");
     await loadCard();
   } catch (error) {
@@ -507,12 +569,19 @@ async function submitRating(rating) {
         review_token: attempt.reviewToken,
       },
     });
-    const queue = (await request(`/queue${deckFilter()}`)).items;
+    const queue = await request(`/queue${deckFilter()}`);
     state.reviewedIds.add(id);
     state.answerCount++;
     if (result.card?.state === "review") state.completedIds.add(id);
-    for (const phrase of queue) state.sessionIds.add(phrase.card.id);
-    state.queue = queue;
+    state.sessionTotal = Math.max(
+      state.sessionTotal,
+      state.completedIds.size +
+        queue.counts.new +
+        queue.counts.learning +
+        queue.counts.review,
+    );
+    state.queue = queue.items;
+    state.queueCounts = queue.counts;
     state.pending = null;
     state.saving = false;
     await loadCard();
@@ -784,6 +853,10 @@ $("profile-form").addEventListener("submit", (event) => {
   }
   $("profile-dialog").close();
   state.data = null;
+  state.libraryToken++;
+  state.libraryItems = [];
+  state.libraryCursor = null;
+  $("load-more").hidden = true;
   $("phrase-list").replaceChildren();
   $("empty-state").hidden = true;
   for (const id of ["pending-count", "phrase-count", "word-count"])
@@ -931,5 +1004,5 @@ setInterval(() => {
     !document.hidden &&
     !document.querySelector("dialog[open]")
   )
-    loadDashboard({ quiet: true });
+    loadDashboard({ quiet: true, refreshLibrary: false });
 }, 30000);

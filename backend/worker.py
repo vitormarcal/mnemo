@@ -19,7 +19,6 @@ import sqlite3
 import sys
 import time
 import traceback
-import unicodedata
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,6 +27,11 @@ from urllib.parse import quote
 from anki.collection import Collection
 from anki.errors import NotFoundError
 from anki.scheduler.v3 import SchedulingStates
+
+if __package__:
+    from .library import PhraseLibrary
+else:
+    from library import PhraseLibrary
 
 VERSION = importlib.metadata.version("anki")
 ENGINE = f"anki/{VERSION};scheduler=classic"
@@ -57,10 +61,6 @@ def timestamp(seconds=None):
     return datetime.fromtimestamp(
         time.time() if seconds is None else seconds, UTC
     ).isoformat()
-
-
-def phrase_key(value):
-    return " ".join(unicodedata.normalize("NFC", value).split()).casefold()
 
 
 def native_id(value):
@@ -131,6 +131,7 @@ class Profile:
         self.root_deck = self.col.decks.id(ROOT_DECK)
         self.default_deck = self.col.decks.id(ROOT_DECK + "::Geral")
         self.model = self.col.models.by_name("Mnemo Phrase")
+        self.library = PhraseLibrary(self.col, self.model)
         self.recover_pending()
 
     def close(self):
@@ -248,29 +249,34 @@ class Profile:
             "engine": ENGINE,
         }
 
-    def dashboard(self, deck_id=None):
-        selected = self.select(deck_id)
-        ids = self.col.decks.cids(selected, children=True)
-        items = [self.phrase(self.get_card(cid)) for cid in ids]
-        native = self.native_queue(deck_id, 1)
-        words = {
-            word.casefold()
-            for phrase in items
-            for word in re.findall(
-                r"\w+(?:['’]\w+)*", phrase["note"]["content"]["question"]
-            )
+    def deck_ids(self, deck_id=None):
+        return self.col.decks.deck_and_child_ids(self.deck(deck_id))
+
+    def list_phrases(self, deck_id=None, before=None, limit=50):
+        ids = self.library.page(
+            self.deck_ids(deck_id),
+            native_id(before) if before else 2**63 - 1,
+            limit + 1,
+        )
+        return {
+            "items": [self.phrase(self.get_card(cid)) for cid in ids[:limit]],
+            "next_cursor": str(ids[limit - 1]) if len(ids) > limit else None,
         }
+
+    def dashboard(self, deck_id=None):
+        deck_ids = self.deck_ids(deck_id)
+        native = self.native_queue(deck_id, 1)
+        now = timestamp()
         future = [
-            p["card"]["next_review_at"]
-            for p in items
-            if p["card"]["state"] != "new" and p["card"]["next_review_at"] > timestamp()
+            self.card_data(self.get_card(cid))["next_review_at"]
+            for cid in self.library.next_due_candidates(
+                deck_ids, time.time(), self.col.sched.today
+            )
         ]
         return {
             "pending": native.new_count + native.learning_count + native.review_count,
-            "phrases": len(items),
-            "unique_words": len(words),
-            "next_review_at": min(future, default=None),
-            "items": sorted(items, key=lambda p: int(p["note"]["id"]), reverse=True),
+            **self.library.summary(deck_ids),
+            "next_review_at": min((due for due in future if due > now), default=None),
             "decks": self.decks(),
             "engine": ENGINE,
         }
@@ -290,10 +296,7 @@ class Profile:
             did = self.default_deck
         if external_id:
             external_id = valid_text(external_id, "external_id")
-            if any(
-                self.col.get_note(n)["ExternalId"] == html.escape(external_id)
-                for n in self.col.find_notes(f"mid:{self.model['id']}")
-            ):
+            if self.library.external_exists(external_id):
                 raise Error(409, "conflict", "External ID already exists")
         filename = None
         try:
@@ -310,6 +313,7 @@ class Profile:
             note["ExternalId"] = html.escape(external_id or "")
             note["Audio"] = f"[sound:{filename}]" if filename else ""
             self.col.add_note(note, did)
+            self.library.added(note)
         except Exception:
             if filename:
                 self.col.media.trash_files([filename])
@@ -320,19 +324,19 @@ class Profile:
         missing = {"exists": False, "note_id": None, "card_id": None, "deck_name": None}
         if isinstance(question, str) and not question.strip():
             return missing
-        key = phrase_key(valid_text(question, "question", 2000, multiline=True))
-        for note_id in self.col.find_notes(f"mid:{self.model['id']}"):
+        question = valid_text(question, "question", 2000, multiline=True)
+        note_id = self.library.find(question)
+        if note_id is not None:
             note = self.col.get_note(note_id)
-            if phrase_key(html.unescape(note["Question"])) == key:
-                card = self.get_card(note.card_ids()[0])
-                return {
-                    "exists": True,
-                    "note_id": str(note_id),
-                    "card_id": str(card.id),
-                    "deck_name": self.col.decks.name(card.did).removeprefix(
-                        ROOT_DECK + "::"
-                    ),
-                }
+            card = self.get_card(note.card_ids()[0])
+            return {
+                "exists": True,
+                "note_id": str(note_id),
+                "card_id": str(card.id),
+                "deck_name": self.col.decks.name(card.did).removeprefix(
+                    ROOT_DECK + "::"
+                ),
+            }
         return missing
 
     def audio_name(self, note):
@@ -543,6 +547,8 @@ class Profile:
             return self.decks()
         if operation == "create_deck":
             return self.create_deck(args["name"])
+        if operation == "list_phrases":
+            return self.list_phrases(**args)
         if operation == "dashboard":
             return self.dashboard(args.get("deck_id"))
         if operation == "queue":
@@ -570,6 +576,7 @@ class Profile:
                 [card.id], self.default_deck if did == self.root_deck else did
             )
             self.meta.execute("DELETE FROM previews WHERE card_id=?", (card.id,))
+            self.library.invalidate_stats()
             return self.card_data(self.get_card(card.id))
         if operation == "examples":
             examples = [

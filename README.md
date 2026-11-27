@@ -28,7 +28,8 @@ pode variar, por exemplo, entre 3 e 5 dias. Os rótulos da interface vêm do Ank
 ## Executar com mise
 
 Requer mise e ferramentas de compilação de Rust. A configuração atual é voltada
-a Linux/macOS. Rust, Python e uv têm versões fixadas em `mise.toml`.
+a Linux/macOS. Rust, Python, uv e Node têm versões fixadas em `mise.toml`.
+Node é usado somente pelas ferramentas de desenvolvimento e testes de navegador.
 
 ```sh
 mise trust
@@ -52,10 +53,84 @@ mise run fmt
 mise run check
 mise run test
 mise run test:integration
+mise run browser:install # Uma vez: instala Chromium para os testes
+mise run test:browser
 ```
 
 Os testes usam o pacote oficial, coleções temporárias e mídia temporária; não
-modificam `data/`. `uv.lock` e `Cargo.lock` fixam as dependências.
+modificam `data/`. `uv.lock`, `Cargo.lock` e `package-lock.json` fixam as dependências.
+Os testes Playwright iniciam seu próprio servidor, com coleções temporárias e
+porta 3211 (configurável com `MNEMO_TEST_PORT`); não reutilizam o servidor de uso
+pessoal. Falhas salvam screenshots e traces em `test-results/`.
+Os testes de processo interrompem o worker real antes/depois do commit e
+exercitam timeout e desconexão HTTP. As barreiras são exclusivas dos fixtures
+em `tests/fixtures/`, sem operações de teste expostas na API.
+
+## Docker
+
+O `Dockerfile` tem dois alvos: `runtime` (padrão, binário release sem compiladores)
+e `development` (binário debug, fontes e ferramentas Rust/Python). Ambos usam
+Python/uv/Rust nas versões do mise e executam o serviço como usuário `mnemo`,
+UID 10001. `.env`, dados locais e caches do host não entram no contexto de build.
+A imagem tem healthcheck em `/ready`, consultando o backend Anki real.
+
+### Desenvolvimento com Compose
+
+Requer Docker com BuildKit e Compose com suporte a Watch e `sync+restart`.
+O arquivo é `compose.dev.yaml`. Use a chave já configurada no `.env`:
+
+```sh
+mise run docker:dev
+# Equivalente:
+docker compose -f compose.dev.yaml up --build --watch
+```
+
+Abra **http://127.0.0.1:3000**. Se o servidor nativo já estiver nessa porta,
+pare-o ou configure `MNEMO_HTTP_PORT=3001` no `.env` e abra a porta 3001.
+A porta do container continua sendo 3000. O fuso padrão do Compose é
+`America/Sao_Paulo`, configurável com `TZ` no `.env`, para a virada de dia do Anki.
+
+Rust, interface incorporada e manifests de dependências acionam rebuild com
+cache de compilação; Python é sincronizado e o serviço reinicia. Após a recarga,
+atualize a aba do navegador. O modo Watch segue a
+[documentação do Compose](https://docs.docker.com/compose/how-tos/file-watch/).
+
+O volume `mnemo-dev_data` guarda as coleções e mídia, separado de `./data/`.
+Os volumes de Cargo aceleram testes executados dentro do container. Para executar
+os testes Rust/Python nesse ambiente:
+
+```sh
+docker compose -f compose.dev.yaml exec mnemo cargo test --locked
+docker compose -f compose.dev.yaml exec mnemo python -m unittest discover -s backend -p 'test_*.py' -v
+mise run docker:logs
+mise run docker:down
+```
+
+`down` preserva os volumes. `down --volumes` apaga os dados de desenvolvimento.
+Mudanças nas variáveis do `.env` precisam de um novo `up` para recriar o container.
+
+Dentro de Docker, conexões publicadas passam pela ponte de rede e não chegam
+como loopback. O Compose define `MNEMO_WEB_ALLOW_NON_LOOPBACK=true` e publica a
+porta **apenas em 127.0.0.1**. As verificações de Host local, Origin, Fetch Metadata
+e `X-Mnemo-Client` continuam ativas. Fora desse modo, conexões web não loopback
+continuam rejeitadas. A API `/v1` sempre exige a chave Bearer.
+
+### Imagem final
+
+```sh
+mise run docker:build
+mise exec -- docker run --rm --init \
+  --env MNEMO_API_KEY \
+  --env MNEMO_WEB_ALLOW_NON_LOOPBACK=true \
+  --env TZ=America/Sao_Paulo \
+  --publish 127.0.0.1:3000:3000 \
+  --mount type=volume,source=mnemo-data,target=/data \
+  mnemo:local
+```
+
+O mise fornece a chave do `.env` ao comando; apenas `MNEMO_API_KEY` é repassada.
+Os caminhos dentro da imagem são `/app/backend`, `/app/.venv/bin/python` e `/data`.
+Não monte o diretório de dados em dois processos simultâneos.
 
 ## Dados
 
@@ -93,7 +168,8 @@ no contexto do aluno, preservando precisão em JavaScript.
 
 Todos os endpoints `/v1` exigem `Authorization: Bearer <MNEMO_API_KEY>`.
 A chave acessa a instalação inteira e deve ficar no servidor consumidor.
-A interface usa `/web-api`, restrita a loopback, host local e mesma origem.
+A interface usa `/web-api`, restrita por padrão a loopback, host local e mesma
+origem. O modo Docker descrito acima permite a conexão pela ponte de rede.
 A chave nunca é enviada ao navegador.
 
 - `/openapi.json`: contrato gerado dos tipos e handlers.
@@ -105,12 +181,13 @@ A chave nunca é enviada ao navegador.
 | Método | Caminho após `/v1` | Função |
 | --- | --- | --- |
 | GET | `/engine` | Versão Anki efetivamente carregada |
-| GET | `/learners/{learner}/dashboard` | Frases, contagens nativas e baralhos |
+| GET | `/learners/{learner}/dashboard` | Estatísticas, contagens nativas e baralhos |
 | GET / POST | `/learners/{learner}/decks` | Listar / criar baralhos |
-| POST | `/learners/{learner}/phrases` | Criar nota e cartão Anki |
+| GET / POST | `/learners/{learner}/phrases` | Listar página / criar nota e cartão Anki |
 | POST | `/learners/{learner}/phrases/check` | Verificar o primeiro campo sem cadastrar |
 | POST | `/learners/{learner}/phrases/upload` | Criar frase com áudio via multipart |
 | GET | `/learners/{learner}/queue` | Fila e contagens do Anki |
+| POST | `/learners/{learner}/examples` | Cadastrar as frases de exemplo |
 | GET | `/learners/{learner}/cards/{id}` | Estado e versão do cartão |
 | POST | `/learners/{learner}/cards/{id}/preview` | Previsão nativa e token |
 | POST / GET | `/learners/{learner}/cards/{id}/reviews` | Responder / consultar revlog |
@@ -121,7 +198,20 @@ A chave nunca é enviada ao navegador.
 Dashboard, fila e preview aceitam `?deck_id=ID`. Sem filtro, usam a raiz. A fila
 aceita `limit` entre 1 e 100, padrão 100. A seleção respeita limites diários
 nativos: nem todas as frases da coleção precisam estar elegíveis no dia.
-A interface consulta novamente a fila depois de cada resposta.
+A interface consulta novamente a fila depois de cada resposta e mostra os totais
+nativos de `counts`, que podem ser maiores que o lote de `items`.
+
+O dashboard retorna apenas estatísticas e baralhos, sem `items`. A biblioteca
+usa `GET /phrases?limit=50&deck_id=ID`, com `items` e `next_cursor` na resposta.
+Para continuar, envie `before=<next_cursor>`; o limite máximo é 100. A ordem é
+por ID de cartão decrescente. Inserções novas não deslocam as páginas em curso;
+mover cartões entre baralhos pode mudar a composição das páginas seguintes.
+A atualização automática de 30 segundos consulta somente as estatísticas.
+
+Duplicidade, IDs externos e palavras usam índices descartáveis em memória,
+reconstruídos das notas Anki quando necessários. Criações atualizam o índice;
+mudanças de baralho invalidam as estatísticas. Ao reabrir uma coleção, inclusive
+após edição offline no Anki Desktop, os índices são reconstruídos.
 
 ### Criar e responder
 
@@ -185,6 +275,7 @@ do navegador em inglês, sem gerar arquivo persistente. JSON comum tem limite de
 - `src/api.rs`: HTTP, uploads e validação de transporte.
 - `src/web.rs`: interface e controle de acesso local.
 - `backend/worker.py`: adaptação para as APIs oficiais do Anki.
+- `backend/library.py`: paginação, consultas de leitura e índices derivados.
 - `backend/test_worker.py`: testes com coleções e revlog nativos.
 - `tests/api.rs`: integração HTTP Rust com o backend real.
 - `web/`: interface sem framework ou build JavaScript.

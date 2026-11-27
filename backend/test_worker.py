@@ -3,6 +3,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from backend.worker import Backend, Error
 
@@ -97,6 +98,17 @@ class AnkiBackendTests(unittest.TestCase):
         self.assertFalse(self.call("check_phrase", question="Hello world?")["exists"])
         self.assertFalse(self.call("check_phrase", question="")["exists"])
         self.assertEqual(self.call("dashboard")["phrases"], 1)
+
+    def test_queue_counts_are_not_limited_by_the_returned_batch(self):
+        for index in range(120):
+            self.phrase(f"Phrase {index}")
+        profile = self.backend.profiles["pessoal"]
+        config = profile.col.decks.config_dict_for_deck_id(profile.default_deck)
+        config["new"]["perDay"] = 200
+        profile.col.decks.update_config(config)
+        queue = self.call("queue", limit=10)
+        self.assertEqual(len(queue["items"]), 10)
+        self.assertEqual(queue["counts"], {"new": 120, "learning": 0, "review": 0})
 
     def test_six_cards_survive_thirty_again_then_graduate(self):
         ids = {self.phrase(f"Phrase {index}")["card"]["id"] for index in range(6)}
@@ -207,6 +219,110 @@ class AnkiBackendTests(unittest.TestCase):
         self.call("examples")
         self.call("examples")
         self.assertEqual(self.call("dashboard")["phrases"], 7)
+
+    def test_library_pages_are_bounded_and_stable_when_new_notes_arrive(self):
+        originals = {self.phrase(f"Phrase {i}")["card"]["id"] for i in range(52)}
+        page = self.call("list_phrases", limit=20)
+        seen = [item["card"]["id"] for item in page["items"]]
+        self.assertEqual(len(seen), 20)
+        newcomer = self.phrase("New arrival")["card"]["id"]
+        while page["next_cursor"]:
+            page = self.call("list_phrases", limit=20, before=page["next_cursor"])
+            self.assertLessEqual(len(page["items"]), 20)
+            seen.extend(item["card"]["id"] for item in page["items"])
+        self.assertEqual(len(seen), 52)
+        self.assertEqual(set(seen), originals)
+        self.assertNotIn(newcomer, seen)
+        self.assertNotIn("items", self.call("dashboard"))
+
+    def test_derived_indexes_follow_creation_moves_and_native_changes_on_reopen(self):
+        self.assertFalse(self.call("check_phrase", question="Hello world!")["exists"])
+        first = self.phrase()
+        self.assertTrue(self.call("check_phrase", question="HELLO WORLD!")["exists"])
+        deck = self.call("create_deck", name="Outro")
+        self.assertEqual(self.call("dashboard", deck_id=deck["id"])["unique_words"], 0)
+        self.call("move_card", card_id=first["card"]["id"], deck_id=deck["id"])
+        summary = self.call("dashboard", deck_id=deck["id"])
+        self.assertEqual((summary["phrases"], summary["unique_words"]), (1, 2))
+        self.assertEqual(len(self.call("list_phrases", deck_id=deck["id"])["items"]), 1)
+        self.phrase("Different words", external_id="external-1")
+        self.assertEqual(self.call("dashboard")["unique_words"], 4)
+        with self.assertRaises(Error) as duplicate:
+            self.phrase("Unique question", external_id="external-1")
+        self.assertEqual(duplicate.exception.status, 409)
+        self.backend.close()
+        # Simulate an offline edit through the native API, as in Anki Desktop.
+        from anki.collection import Collection
+
+        path = next(Path(self.directory.name).glob("*/collection.anki2"))
+        col = Collection(str(path))
+        try:
+            note = col.get_note(int(first["note"]["id"]))
+            note["Question"] = "Edited offline"
+            col.update_note(note)
+        finally:
+            col.close()
+        self.backend = Backend(self.directory.name)
+        self.assertFalse(self.call("check_phrase", question="Hello world!")["exists"])
+        self.assertTrue(self.call("check_phrase", question="Edited offline")["exists"])
+        self.assertEqual(self.call("dashboard")["unique_words"], 4)
+
+    def test_preview_cannot_be_used_for_another_card_or_after_expiration(self):
+        first = self.phrase("First card")["card"]["id"]
+        second = self.phrase("Second card")["card"]["id"]
+        preview = self.call("preview", card_id=first)
+        args = dict(
+            rating="again",
+            expected_version=0,
+            review_token=preview["review_token"],
+            key="invalid-preview",
+        )
+        with self.assertRaises(Error) as wrong_card:
+            self.call("review", card_id=second, **args)
+        self.assertEqual(
+            (wrong_card.exception.status, wrong_card.exception.code),
+            (409, "invalid_preview"),
+        )
+        import time
+
+        with patch("backend.worker.time.time", return_value=time.time() + 901):
+            with self.assertRaises(Error) as expired:
+                self.call("review", card_id=first, **args)
+        self.assertEqual(
+            (expired.exception.status, expired.exception.code), (409, "invalid_preview")
+        )
+        for card in (first, second):
+            self.assertEqual(self.call("card", card_id=card)["version"], 0)
+            self.assertEqual(self.call("history", card_id=card)["items"], [])
+        # Rejection must not reserve the key or prevent a fresh legitimate answer.
+        self.assertEqual(self.answer(first, "again", "invalid-preview")["version"], 1)
+
+    def test_moving_card_invalidates_its_old_preview(self):
+        card = self.phrase()["card"]["id"]
+        preview = self.call("preview", card_id=card)
+        deck = self.call("create_deck", name="Viagens")
+        self.call("move_card", card_id=card, deck_id=deck["id"])
+        with self.assertRaises(Error) as moved:
+            self.call(
+                "review",
+                card_id=card,
+                rating="again",
+                expected_version=0,
+                review_token=preview["review_token"],
+                key="after-move",
+            )
+        self.assertEqual(moved.exception.code, "invalid_preview")
+        self.assertEqual(self.call("history", card_id=card)["items"], [])
+        fresh = self.call("preview", card_id=card, deck_id=deck["id"])
+        result = self.call(
+            "review",
+            card_id=card,
+            rating="again",
+            expected_version=0,
+            review_token=fresh["review_token"],
+            key="after-move",
+        )
+        self.assertEqual(result["version"], 1)
 
     def test_exclusive_collection_owner(self):
         with self.assertRaises(Error) as owned:

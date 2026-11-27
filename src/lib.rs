@@ -29,6 +29,7 @@ use utoipa::{
 pub struct AppState {
     pub engine: Engine,
     authorization: Arc<Vec<u8>>,
+    pub(crate) allow_non_loopback_web: bool,
 }
 
 impl AppState {
@@ -41,7 +42,15 @@ impl AppState {
         Ok(Self {
             engine,
             authorization: Arc::new(format!("Bearer {key}").into_bytes()),
+            allow_non_loopback_web: false,
         })
+    }
+
+    /// For a Docker bridge when the published port is restricted to host loopback.
+    /// Host, Origin, Fetch Metadata and client-header checks still apply.
+    pub fn with_container_browser_access(mut self) -> Self {
+        self.allow_non_loopback_web = true;
+        self
     }
 }
 
@@ -80,7 +89,7 @@ pub fn router(state: AppState) -> Router {
     let protected =
         api::routes().route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
     Router::new()
-        .merge(web::routes())
+        .merge(web::routes(state.clone()))
         .route("/health", get(|| async { Json(json!({"status":"ok"})) }))
         .route("/ready", get(api::engine_info))
         .route("/openapi.json", get(|| async { Json(ApiDoc::openapi()) }))
@@ -108,5 +117,5 @@ impl Modify for Security {
 
 #[derive(OpenApi)]
 #[openapi(info(title="Mnemo API",version="0.2.0",description="Rust API backed by the official Anki Rust backend. IDs are strings, scoped by learner. Obtain a preview token before answering. Review POSTs require Idempotency-Key."),
-paths(api::engine_info,api::dashboard,api::decks,api::create_deck,api::create_phrase,api::check_phrase,api::upload_phrase,api::queue,api::card,api::preview,api::review,api::history,api::move_card,api::note,api::audio),modifiers(&Security))]
+paths(api::engine_info,api::dashboard,api::decks,api::create_deck,api::create_phrase,api::list_phrases,api::check_phrase,api::upload_phrase,api::queue,api::examples,api::card,api::preview,api::review,api::history,api::move_card,api::note,api::audio),modifiers(&Security))]
 pub struct ApiDoc;

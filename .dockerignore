@@ -1,0 +1,14 @@
+.git/
+.env
+.env.*
+target/
+.venv/
+data/
+node_modules/
+test-results/
+playwright-report/
+.ruff_cache/
+**/__pycache__/
+**/*.pyc
+*.log
+mise.local.toml

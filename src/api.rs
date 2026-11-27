@@ -21,7 +21,10 @@ pub fn routes() -> Router<AppState> {
         .route("/engine", get(engine_info))
         .route("/learners/{learner}/dashboard", get(dashboard))
         .route("/learners/{learner}/decks", get(decks).post(create_deck))
-        .route("/learners/{learner}/phrases", post(create_phrase))
+        .route(
+            "/learners/{learner}/phrases",
+            post(create_phrase).get(list_phrases),
+        )
         .route("/learners/{learner}/phrases/check", post(check_phrase))
         .route(
             "/learners/{learner}/phrases/upload",
@@ -82,12 +85,12 @@ fn limit(value: Option<u32>) -> Result<u32, ApiError> {
     Ok(value)
 }
 
-#[utoipa::path(get,path="/v1/engine",responses((status=200,body=EngineInfo)),security(("bearer"=[])))]
+#[utoipa::path(get,path="/v1/engine",responses((status=200,body=EngineInfo),(status=401,body=crate::error::ErrorBody)),security(("bearer"=[])))]
 pub async fn engine_info(State(state): State<AppState>) -> Result<Json<EngineInfo>, ApiError> {
     Ok(Json(state.engine.call("health", None, json!({})).await?))
 }
 
-#[utoipa::path(get,path="/v1/learners/{learner}/dashboard",params(("learner"=String,Path),("deck_id"=Option<String>,Query)),responses((status=200,body=Dashboard)),security(("bearer"=[])))]
+#[utoipa::path(get,path="/v1/learners/{learner}/dashboard",params(("learner"=String,Path),("deck_id"=Option<String>,Query)),responses((status=200,body=Dashboard),(status=401,body=crate::error::ErrorBody)),security(("bearer"=[])))]
 pub async fn dashboard(
     State(state): State<AppState>,
     ApiPath(learner): ApiPath<String>,
@@ -105,7 +108,7 @@ pub async fn dashboard(
     ))
 }
 
-#[utoipa::path(get,path="/v1/learners/{learner}/decks",params(("learner"=String,Path)),responses((status=200,body=Vec<Deck>)),security(("bearer"=[])))]
+#[utoipa::path(get,path="/v1/learners/{learner}/decks",params(("learner"=String,Path)),responses((status=200,body=Vec<Deck>),(status=401,body=crate::error::ErrorBody)),security(("bearer"=[])))]
 pub async fn decks(
     State(state): State<AppState>,
     ApiPath(learner): ApiPath<String>,
@@ -118,7 +121,7 @@ pub async fn decks(
     ))
 }
 
-#[utoipa::path(post,path="/v1/learners/{learner}/decks",params(("learner"=String,Path)),request_body=NewDeck,responses((status=201,body=Deck),(status=409,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+#[utoipa::path(post,path="/v1/learners/{learner}/decks",params(("learner"=String,Path)),request_body=NewDeck,responses((status=201,body=Deck),(status=409,body=crate::error::ErrorBody),(status=401,body=crate::error::ErrorBody)),security(("bearer"=[])))]
 pub async fn create_deck(
     State(state): State<AppState>,
     ApiPath(learner): ApiPath<String>,
@@ -135,7 +138,23 @@ pub async fn create_deck(
     ))
 }
 
-#[utoipa::path(post,path="/v1/learners/{learner}/phrases",params(("learner"=String,Path)),request_body=NewPhrase,responses((status=201,body=Phrase),(status=409,body=crate::error::ErrorBody),(status=422,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+#[utoipa::path(get,path="/v1/learners/{learner}/phrases",params(("learner"=String,Path),("deck_id"=Option<String>,Query),("before"=Option<String>,Query),("limit"=Option<u32>,Query)),responses((status=200,body=PhrasePage),(status=422,body=crate::error::ErrorBody),(status=401,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+pub async fn list_phrases(
+    State(state): State<AppState>,
+    ApiPath(learner): ApiPath<String>,
+    ApiQuery(query): ApiQuery<LibraryQuery>,
+) -> Result<Json<PhrasePage>, ApiError> {
+    if let Some(before) = &query.before
+        && before.parse::<i64>().ok().is_none_or(|id| id <= 0)
+    {
+        return Err(ApiError::validation("Invalid library cursor"));
+    }
+    Ok(Json(state.engine.call("list_phrases", Some(&learner), json!({
+        "deck_id":query.deck_id,"before":query.before,"limit":limit(query.limit.or(Some(50)))?
+    })).await?))
+}
+
+#[utoipa::path(post,path="/v1/learners/{learner}/phrases",params(("learner"=String,Path)),request_body=NewPhrase,responses((status=201,body=Phrase),(status=409,body=crate::error::ErrorBody),(status=422,body=crate::error::ErrorBody),(status=401,body=crate::error::ErrorBody)),security(("bearer"=[])))]
 pub async fn create_phrase(
     State(state): State<AppState>,
     ApiPath(learner): ApiPath<String>,
@@ -156,7 +175,7 @@ pub async fn create_phrase(
     ))
 }
 
-#[utoipa::path(post,path="/v1/learners/{learner}/phrases/check",params(("learner"=String,Path)),request_body=PhraseCheckInput,responses((status=200,body=PhraseCheck)),security(("bearer"=[])))]
+#[utoipa::path(post,path="/v1/learners/{learner}/phrases/check",params(("learner"=String,Path)),request_body=PhraseCheckInput,responses((status=200,body=PhraseCheck),(status=401,body=crate::error::ErrorBody),(status=422,body=crate::error::ErrorBody)),security(("bearer"=[])))]
 pub async fn check_phrase(
     State(state): State<AppState>,
     ApiPath(learner): ApiPath<String>,
@@ -212,7 +231,7 @@ pub fn audio_type(data: &[u8]) -> Result<&'static str, ApiError> {
     }
 }
 
-#[utoipa::path(post,path="/v1/learners/{learner}/phrases/upload",params(("learner"=String,Path)),request_body(content=MultipartPhrase,content_type="multipart/form-data"),responses((status=201,body=Phrase),(status=409,body=crate::error::ErrorBody),(status=413,body=crate::error::ErrorBody),(status=422,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+#[utoipa::path(post,path="/v1/learners/{learner}/phrases/upload",params(("learner"=String,Path)),request_body(content=MultipartPhrase,content_type="multipart/form-data"),responses((status=201,body=Phrase),(status=409,body=crate::error::ErrorBody),(status=413,body=crate::error::ErrorBody),(status=422,body=crate::error::ErrorBody),(status=401,body=crate::error::ErrorBody)),security(("bearer"=[])))]
 pub async fn upload_phrase(
     State(state): State<AppState>,
     ApiPath(learner): ApiPath<String>,
@@ -277,7 +296,7 @@ pub async fn upload_phrase(
     ))
 }
 
-#[utoipa::path(get,path="/v1/learners/{learner}/queue",params(("learner"=String,Path),("deck_id"=Option<String>,Query),("limit"=Option<u32>,Query,minimum=1,maximum=100)),responses((status=200,body=Queue)),security(("bearer"=[])))]
+#[utoipa::path(get,path="/v1/learners/{learner}/queue",params(("learner"=String,Path),("deck_id"=Option<String>,Query),("limit"=Option<u32>,Query,minimum=1,maximum=100)),responses((status=200,body=Queue),(status=401,body=crate::error::ErrorBody)),security(("bearer"=[])))]
 pub async fn queue(
     State(state): State<AppState>,
     ApiPath(learner): ApiPath<String>,
@@ -295,11 +314,12 @@ pub async fn queue(
     ))
 }
 
+#[utoipa::path(post,path="/v1/learners/{learner}/examples",params(("learner"=String,Path),("deck_id"=Option<String>,Query)),responses((status=200,body=ExamplesResult),(status=404,body=crate::error::ErrorBody),(status=422,body=crate::error::ErrorBody),(status=401,body=crate::error::ErrorBody)),security(("bearer"=[])))]
 pub async fn examples(
     State(state): State<AppState>,
     ApiPath(learner): ApiPath<String>,
     ApiQuery(query): ApiQuery<QueueQuery>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<Json<ExamplesResult>, ApiError> {
     Ok(Json(
         state
             .engine
@@ -308,7 +328,7 @@ pub async fn examples(
     ))
 }
 
-#[utoipa::path(get,path="/v1/learners/{learner}/cards/{id}",params(("learner"=String,Path),("id"=String,Path)),responses((status=200,body=Card),(status=404,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+#[utoipa::path(get,path="/v1/learners/{learner}/cards/{id}",params(("learner"=String,Path),("id"=String,Path)),responses((status=200,body=Card),(status=404,body=crate::error::ErrorBody),(status=401,body=crate::error::ErrorBody)),security(("bearer"=[])))]
 pub async fn card(
     State(state): State<AppState>,
     ApiPath((learner, id)): ApiPath<(String, String)>,
@@ -321,7 +341,7 @@ pub async fn card(
     ))
 }
 
-#[utoipa::path(post,path="/v1/learners/{learner}/cards/{id}/preview",params(("learner"=String,Path),("id"=String,Path),("deck_id"=Option<String>,Query)),responses((status=200,body=Preview),(status=409,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+#[utoipa::path(post,path="/v1/learners/{learner}/cards/{id}/preview",params(("learner"=String,Path),("id"=String,Path),("deck_id"=Option<String>,Query)),responses((status=200,body=Preview),(status=409,body=crate::error::ErrorBody),(status=401,body=crate::error::ErrorBody)),security(("bearer"=[])))]
 pub async fn preview(
     State(state): State<AppState>,
     ApiPath((learner, id)): ApiPath<(String, String)>,
@@ -339,7 +359,7 @@ pub async fn preview(
     ))
 }
 
-#[utoipa::path(post,path="/v1/learners/{learner}/cards/{id}/reviews",params(("learner"=String,Path),("id"=String,Path),("Idempotency-Key"=String,Header)),request_body=ReviewInput,responses((status=200,body=Review),(status=409,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+#[utoipa::path(post,path="/v1/learners/{learner}/cards/{id}/reviews",params(("learner"=String,Path),("id"=String,Path),("Idempotency-Key"=String,Header)),request_body=ReviewInput,responses((status=200,body=Review),(status=409,body=crate::error::ErrorBody),(status=401,body=crate::error::ErrorBody),(status=422,body=crate::error::ErrorBody)),security(("bearer"=[])))]
 pub async fn review(
     State(state): State<AppState>,
     ApiPath((learner, id)): ApiPath<(String, String)>,
@@ -361,7 +381,7 @@ pub async fn review(
     ))
 }
 
-#[utoipa::path(get,path="/v1/learners/{learner}/cards/{id}/reviews",params(("learner"=String,Path),("id"=String,Path),("after"=Option<String>,Query),("limit"=Option<u32>,Query)),responses((status=200,body=History)),security(("bearer"=[])))]
+#[utoipa::path(get,path="/v1/learners/{learner}/cards/{id}/reviews",params(("learner"=String,Path),("id"=String,Path),("after"=Option<String>,Query),("limit"=Option<u32>,Query)),responses((status=200,body=History),(status=401,body=crate::error::ErrorBody),(status=422,body=crate::error::ErrorBody)),security(("bearer"=[])))]
 pub async fn history(
     State(state): State<AppState>,
     ApiPath((learner, id)): ApiPath<(String, String)>,
@@ -388,7 +408,7 @@ pub async fn history(
     ))
 }
 
-#[utoipa::path(patch,path="/v1/learners/{learner}/cards/{id}/deck",params(("learner"=String,Path),("id"=String,Path)),request_body=MoveCard,responses((status=200,body=Card)),security(("bearer"=[])))]
+#[utoipa::path(patch,path="/v1/learners/{learner}/cards/{id}/deck",params(("learner"=String,Path),("id"=String,Path)),request_body=MoveCard,responses((status=200,body=Card),(status=401,body=crate::error::ErrorBody)),security(("bearer"=[])))]
 pub async fn move_card(
     State(state): State<AppState>,
     ApiPath((learner, id)): ApiPath<(String, String)>,
@@ -406,7 +426,7 @@ pub async fn move_card(
     ))
 }
 
-#[utoipa::path(get,path="/v1/learners/{learner}/notes/{id}",params(("learner"=String,Path),("id"=String,Path)),responses((status=200,body=Note)),security(("bearer"=[])))]
+#[utoipa::path(get,path="/v1/learners/{learner}/notes/{id}",params(("learner"=String,Path),("id"=String,Path)),responses((status=200,body=Note),(status=401,body=crate::error::ErrorBody)),security(("bearer"=[])))]
 pub async fn note(
     State(state): State<AppState>,
     ApiPath((learner, id)): ApiPath<(String, String)>,
@@ -419,7 +439,7 @@ pub async fn note(
     ))
 }
 
-#[utoipa::path(get,path="/v1/learners/{learner}/notes/{id}/audio",params(("learner"=String,Path),("id"=String,Path)),responses((status=200,description="Anki media file"),(status=404,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+#[utoipa::path(get,path="/v1/learners/{learner}/notes/{id}/audio",params(("learner"=String,Path),("id"=String,Path)),responses((status=200,description="Anki media file"),(status=404,body=crate::error::ErrorBody),(status=401,body=crate::error::ErrorBody)),security(("bearer"=[])))]
 pub async fn audio(
     State(state): State<AppState>,
     ApiPath((learner, id)): ApiPath<(String, String)>,

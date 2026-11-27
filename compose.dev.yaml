@@ -1,0 +1,52 @@
+name: mnemo-dev
+
+services:
+  mnemo:
+    image: mnemo:dev
+    build:
+      context: .
+      target: development
+    init: true
+    environment:
+      MNEMO_API_KEY: ${MNEMO_API_KEY:?Defina MNEMO_API_KEY no arquivo .env}
+      MNEMO_BIND: 0.0.0.0:3000
+      MNEMO_DATA_DIR: /data
+      MNEMO_PYTHON: /app/.venv/bin/python
+      # Docker forwards loopback-published requests through its bridge network.
+      MNEMO_WEB_ALLOW_NON_LOOPBACK: "true"
+      RUST_LOG: mnemo=debug,tower_http=info
+      TZ: ${TZ:-America/Sao_Paulo}
+    ports:
+      - "127.0.0.1:${MNEMO_HTTP_PORT:-3000}:3000"
+    volumes:
+      - data:/data
+      - cargo-cache:/home/mnemo/.cargo
+      - cargo-target:/app/target
+    stop_grace_period: 40s
+    develop:
+      watch:
+        - path: ./src
+          action: rebuild
+        - path: ./web
+          action: rebuild
+        - path: ./backend
+          target: /app/backend
+          action: sync+restart
+        - path: ./tests
+          target: /app/tests
+          action: sync
+        - path: ./Cargo.toml
+          action: rebuild
+        - path: ./Cargo.lock
+          action: rebuild
+        - path: ./pyproject.toml
+          action: rebuild
+        - path: ./uv.lock
+          action: rebuild
+        - path: ./Dockerfile
+          action: rebuild
+
+volumes:
+  data:
+  cargo-cache:
+  cargo-target:

@@ -45,7 +45,19 @@ async fn first_field_check_returns_existing_note_without_an_answer_or_mutation()
     )
     .await;
     assert_eq!(dashboard["phrases"], 1);
-    assert_eq!(dashboard["items"][0]["card"]["version"], 0);
+    assert!(dashboard.get("items").is_none());
+    let (_, card) = call(
+        &app.router,
+        "GET",
+        &format!(
+            "/v1/learners/alice/cards/{}",
+            phrase["card"]["id"].as_str().unwrap()
+        ),
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(card["version"], 0);
     app.close().await;
 }
 
@@ -416,5 +428,339 @@ async fn upload_native_media_and_reject_fake_audio_without_partial_phrase() {
     )
     .await;
     assert_eq!(dashboard["phrases"], 1);
+    app.close().await;
+}
+
+#[tokio::test]
+async fn library_is_paginated_independently_from_statistics() {
+    let app = App::new().await;
+    for i in 0..55 {
+        create(&app.router, "alice", &format!("Phrase {i}")).await;
+    }
+    let (status, first) = call(
+        &app.router,
+        "GET",
+        "/v1/learners/alice/phrases?limit=50",
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first["items"].as_array().unwrap().len(), 50);
+    let (status, second) = call(
+        &app.router,
+        "GET",
+        &format!(
+            "/v1/learners/alice/phrases?limit=50&before={}",
+            first["next_cursor"].as_str().unwrap()
+        ),
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(second["items"].as_array().unwrap().len(), 5);
+    assert!(second["next_cursor"].is_null());
+    let (_, dashboard) = call(
+        &app.router,
+        "GET",
+        "/v1/learners/alice/dashboard",
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(dashboard["phrases"], 55);
+    assert!(dashboard.get("items").is_none());
+    for query in ["limit=0", "limit=101", "before=-1", "before=oops"] {
+        let (status, _) = call(
+            &app.router,
+            "GET",
+            &format!("/v1/learners/alice/phrases?{query}"),
+            Value::Null,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{query}");
+    }
+    app.close().await;
+}
+
+#[tokio::test]
+async fn openapi_describes_all_existing_operations_and_their_client_contracts() {
+    let app = App::new().await;
+    let (status, doc) = call(&app.router, "GET", "/openapi.json", Value::Null, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let paths = doc["paths"].as_object().unwrap();
+    let operations = [
+        ("/v1/engine", "get"),
+        ("/v1/learners/{learner}/dashboard", "get"),
+        ("/v1/learners/{learner}/decks", "get"),
+        ("/v1/learners/{learner}/decks", "post"),
+        ("/v1/learners/{learner}/phrases", "get"),
+        ("/v1/learners/{learner}/phrases", "post"),
+        ("/v1/learners/{learner}/phrases/check", "post"),
+        ("/v1/learners/{learner}/phrases/upload", "post"),
+        ("/v1/learners/{learner}/queue", "get"),
+        ("/v1/learners/{learner}/examples", "post"),
+        ("/v1/learners/{learner}/cards/{id}", "get"),
+        ("/v1/learners/{learner}/cards/{id}/preview", "post"),
+        ("/v1/learners/{learner}/cards/{id}/reviews", "post"),
+        ("/v1/learners/{learner}/cards/{id}/reviews", "get"),
+        ("/v1/learners/{learner}/cards/{id}/deck", "patch"),
+        ("/v1/learners/{learner}/notes/{id}", "get"),
+        ("/v1/learners/{learner}/notes/{id}/audio", "get"),
+    ];
+    for (path, method) in operations {
+        let operation = &paths[path][method];
+        assert!(operation.is_object(), "Missing {method} {path}");
+        assert_eq!(operation["security"], json!([{"bearer":[]}]));
+        assert!(
+            operation["responses"]["401"]["content"]["application/json"]["schema"].is_object(),
+            "Missing auth error schema: {method} {path}"
+        );
+        for parameter in operation["parameters"].as_array().into_iter().flatten() {
+            if parameter["in"] == "path" {
+                assert_eq!(parameter["required"], true);
+            }
+        }
+    }
+    let reviews = &paths["/v1/learners/{learner}/cards/{id}/reviews"]["post"];
+    assert!(
+        reviews["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|param| param["name"] == "Idempotency-Key"
+                && param["in"] == "header"
+                && param["required"] == true)
+    );
+    assert_eq!(
+        reviews["requestBody"]["content"]["application/json"]["schema"]["$ref"],
+        "#/components/schemas/ReviewInput"
+    );
+    assert_eq!(
+        paths["/v1/learners/{learner}/phrases"]["get"]["responses"]["200"]["content"]["application/json"]
+            ["schema"]["$ref"],
+        "#/components/schemas/PhrasePage"
+    );
+    assert_eq!(
+        paths["/v1/learners/{learner}/examples"]["post"]["responses"]["200"]["content"]["application/json"]
+            ["schema"]["$ref"],
+        "#/components/schemas/ExamplesResult"
+    );
+    assert!(
+        doc["components"]["schemas"]["Dashboard"]["properties"]
+            .get("items")
+            .is_none()
+    );
+    assert_eq!(
+        doc["components"]["schemas"]["Card"]["properties"]["id"]["type"],
+        "string"
+    );
+    let (status, result) = call(
+        &app.router,
+        "POST",
+        "/v1/learners/alice/examples",
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let _: mnemo::models::ExamplesResult = serde_json::from_value(result).unwrap();
+    app.close().await;
+}
+
+#[tokio::test]
+async fn known_ids_and_review_tokens_do_not_cross_profile_boundaries() {
+    let app = App::new().await;
+    let phrase = create(&app.router, "alice", "Private phrase").await;
+    let card = phrase["card"]["id"].as_str().unwrap();
+    let note = phrase["note"]["id"].as_str().unwrap();
+    let (_, preview) = call(
+        &app.router,
+        "POST",
+        &format!("/v1/learners/alice/cards/{card}/preview"),
+        Value::Null,
+        None,
+    )
+    .await;
+    for (method, path, body) in [
+        ("GET", format!("cards/{card}"), Value::Null),
+        ("GET", format!("cards/{card}/reviews"), Value::Null),
+        ("POST", format!("cards/{card}/preview"), Value::Null),
+        ("GET", format!("notes/{note}"), Value::Null),
+        ("GET", format!("notes/{note}/audio"), Value::Null),
+        (
+            "PATCH",
+            format!("cards/{card}/deck"),
+            json!({"deck_id":phrase["card"]["deck_id"]}),
+        ),
+        (
+            "POST",
+            format!("cards/{card}/reviews"),
+            json!({"rating":"again","expected_version":0,"review_token":preview["review_token"]}),
+        ),
+    ] {
+        let (status, error) = call(
+            &app.router,
+            method,
+            &format!("/v1/learners/bob/{path}"),
+            body,
+            Some("borrowed-token"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}: {error}");
+        assert_eq!(error["error"]["code"], "not_found");
+    }
+    let (_, unchanged) = call(
+        &app.router,
+        "GET",
+        &format!("/v1/learners/alice/cards/{card}"),
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(unchanged["version"], 0);
+    app.close().await;
+}
+
+#[tokio::test]
+async fn concurrent_distinct_operations_cannot_answer_the_same_version_twice() {
+    let app = App::new().await;
+    let phrase = create(&app.router, "alice", "One answer per version").await;
+    let card = phrase["card"]["id"].as_str().unwrap();
+    let (_, preview) = call(
+        &app.router,
+        "POST",
+        &format!("/v1/learners/alice/cards/{card}/preview"),
+        Value::Null,
+        None,
+    )
+    .await;
+    let path = format!("/v1/learners/alice/cards/{card}/reviews");
+    let body =
+        json!({"rating":"again","expected_version":0,"review_token":preview["review_token"]});
+    let (first, second) = tokio::join!(
+        call(
+            &app.router,
+            "POST",
+            &path,
+            body.clone(),
+            Some("attempt-one")
+        ),
+        call(&app.router, "POST", &path, body, Some("attempt-two"))
+    );
+    let mut statuses = [first.0.as_u16(), second.0.as_u16()];
+    statuses.sort();
+    assert_eq!(statuses, [200, 409]);
+    let (_, history) = call(&app.router, "GET", &path, Value::Null, None).await;
+    assert_eq!(history["items"].as_array().unwrap().len(), 1);
+    app.close().await;
+}
+
+#[tokio::test]
+async fn local_browser_rejects_remote_peers_cross_origins_and_missing_client_header() {
+    let app = App::new().await;
+    for (peer, origin, site, client, expected) in [
+        (
+            "127.0.0.1:12345",
+            Some("http://localhost:3000"),
+            "same-origin",
+            true,
+            200,
+        ),
+        (
+            "192.0.2.1:12345",
+            Some("http://localhost:3000"),
+            "same-origin",
+            true,
+            403,
+        ),
+        (
+            "127.0.0.1:12345",
+            Some("http://evil.example"),
+            "cross-site",
+            true,
+            403,
+        ),
+        (
+            "127.0.0.1:12345",
+            Some("http://localhost:4000"),
+            "same-origin",
+            true,
+            403,
+        ),
+        (
+            "127.0.0.1:12345",
+            Some("http://localhost:3000"),
+            "cross-site",
+            true,
+            403,
+        ),
+        ("127.0.0.1:12345", None, "none", false, 403),
+    ] {
+        let mut request = Request::builder()
+            .uri("/web-api/learners/alice/dashboard")
+            .header("host", "localhost:3000")
+            .header("sec-fetch-site", site)
+            .extension(ConnectInfo(peer.parse::<SocketAddr>().unwrap()));
+        if let Some(origin) = origin {
+            request = request.header("origin", origin);
+        }
+        if client {
+            request = request.header("x-mnemo-client", "web");
+        }
+        let response = app
+            .router
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status().as_u16(),
+            expected,
+            "peer={peer} origin={origin:?} site={site} client={client}"
+        );
+    }
+    app.close().await;
+}
+
+#[tokio::test]
+async fn container_browser_access_keeps_host_origin_and_client_checks() {
+    let app = App::new().await;
+    let router = router(
+        AppState::new(app.engine.clone(), KEY)
+            .unwrap()
+            .with_container_browser_access(),
+    );
+    for (host, origin, client, expected) in [
+        ("localhost:3000", "http://localhost:3000", true, 200),
+        ("127.0.0.1:3212", "http://127.0.0.1:3212", true, 200),
+        ("evil.example", "http://evil.example", true, 403),
+        ("localhost:3000", "http://evil.example", true, 403),
+        ("localhost:3000", "http://localhost:3000", false, 403),
+    ] {
+        let mut request = Request::builder()
+            .uri("/web-api/learners/alice/dashboard")
+            .header("host", host)
+            .header("origin", origin)
+            .header("sec-fetch-site", "same-origin")
+            .extension(ConnectInfo(
+                "172.18.0.1:12345".parse::<SocketAddr>().unwrap(),
+            ));
+        if client {
+            request = request.header("x-mnemo-client", "web");
+        }
+        let response = router
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status().as_u16(),
+            expected,
+            "host={host} origin={origin} client={client}"
+        );
+    }
     app.close().await;
 }

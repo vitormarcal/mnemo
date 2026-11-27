@@ -6,3 +6,6 @@ mise.local.toml
 data/
 __pycache__/
 *.pyc
+node_modules/
+test-results/
+playwright-report/
