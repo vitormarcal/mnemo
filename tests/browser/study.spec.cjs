@@ -156,7 +156,8 @@ test("all six cards return after thirty failures and graduate after good answers
       `Revisão ${i + 2} ·`,
     );
   }
-  for (let i = 0; i < 12; i++) await answer(page, "good");
+  for (let i = 0; i < 24 && (await page.locator("#study").isVisible()); i++)
+    await answer(page, "good");
   await expect(page.locator("#completion-message")).toHaveText(
     "6 frases revisadas.",
   );

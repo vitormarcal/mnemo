@@ -30,11 +30,13 @@ from anki.scheduler.v3 import SchedulingStates
 
 if __package__:
     from .library import PhraseLibrary
+    from .scheduler import configure_fsrs
 else:
     from library import PhraseLibrary
+    from scheduler import configure_fsrs
 
 VERSION = importlib.metadata.version("anki")
-ENGINE = f"anki/{VERSION};scheduler=classic"
+ENGINE = f"anki/{VERSION};scheduler=fsrs"
 RATINGS = {"again": 0, "hard": 1, "good": 2, "easy": 3}
 MAX_AUDIO = 10 * 1024 * 1024
 ROOT_DECK = "Mnemo"
@@ -98,7 +100,14 @@ class Profile:
         folder.mkdir(parents=True, exist_ok=True)
         fresh = not (folder / "collection.anki2").exists()
         self.col = Collection(str(folder / "collection.anki2"))
-        # This sidecar only stores transport idempotency and preview tokens.
+        if not fresh and not self.col.get_config("fsrs", False):
+            self.col.close()
+            raise Error(
+                409,
+                "legacy_scheduler",
+                "Legacy test collection: reset development data to initialize FSRS",
+            )
+        # This sidecar stores transport metadata and voice preferences.
         # Anki remains the sole owner of cards, queues, media and review history.
         self.meta = sqlite3.connect(folder / "mnemo.sqlite3", isolation_level=None)
         self.meta.row_factory = sqlite3.Row
@@ -119,7 +128,6 @@ class Profile:
             );
         """)
         if fresh:
-            self.col.set_config("fsrs", False)
             model = self.col.models.new("Mnemo Phrase")
             for name in ("Question", "Answer", "Audio", "ExternalId"):
                 self.col.models.add_field(model, self.col.models.new_field(name))
@@ -133,6 +141,8 @@ class Profile:
             )
         self.root_deck = self.col.decks.id(ROOT_DECK)
         self.default_deck = self.col.decks.id(ROOT_DECK + "::Geral")
+        if fresh:
+            configure_fsrs(self.col, self.root_deck)
         self.model = self.col.models.by_name("Mnemo Phrase")
         self.library = PhraseLibrary(self.col, self.model)
         self.recover_pending()
@@ -242,7 +252,13 @@ class Profile:
             "suspended": card.queue == -1,
             "next_review_at": timestamp(due),
             "interval_days": card.ivl,
-            "ease_factor": card.factor / 1000,
+            "memory_state": {
+                "stability": card.memory_state.stability,
+                "difficulty": card.memory_state.difficulty,
+            }
+            if card.memory_state is not None
+            else None,
+            "desired_retention": card.desired_retention,
             "lapses": card.lapses,
         }
 
@@ -606,7 +622,7 @@ class Profile:
                 "rating": list(RATINGS)[r[1] - 1] if 1 <= r[1] <= 4 else "manual",
                 "interval": r[2],
                 "previous_interval": r[3],
-                "ease_factor": r[4] / 1000,
+                "factor": r[4],
                 "duration_ms": r[5],
                 "review_type": r[6],
             }

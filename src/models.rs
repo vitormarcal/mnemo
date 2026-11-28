@@ -22,7 +22,8 @@ pub struct Card {
     pub suspended: bool,
     pub next_review_at: String,
     pub interval_days: u32,
-    pub ease_factor: f64,
+    pub memory_state: Option<MemoryState>,
+    pub desired_retention: Option<f32>,
     pub lapses: u32,
 }
 
@@ -177,7 +178,8 @@ pub struct HistoryEntry {
     pub rating: String,
     pub interval: i32,
     pub previous_interval: i32,
-    pub ease_factor: f64,
+    /// Raw native revlog factor; interpretation depends on the scheduler.
+    pub factor: u32,
     pub duration_ms: u32,
     pub review_type: u32,
 }
@@ -237,4 +239,12 @@ pub struct Voice {
     pub name: String,
     pub locale: String,
     pub gender: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct MemoryState {
+    /// FSRS stability in days.
+    pub stability: f32,
+    /// FSRS difficulty, between 1 and 10.
+    pub difficulty: f32,
 }

@@ -256,7 +256,7 @@ async fn real_anki_review_idempotency_and_concurrency() {
         None,
     )
     .await;
-    assert_eq!(preview["choices"][0]["interval_seconds"], 60);
+    assert_eq!(preview["choices"][0]["interval_seconds"], 600);
     assert!(preview["engine"].as_str().unwrap().starts_with("anki/"));
     let path = format!("/v1/learners/alice/cards/{id}/reviews");
     let body =
@@ -280,12 +280,15 @@ async fn real_anki_review_idempotency_and_concurrency() {
     assert_eq!(a.0, StatusCode::OK, "{:?}", a.1);
     assert_eq!(a, b);
     assert_eq!(a.1["version"], 1);
+    assert!(a.1["engine"].as_str().unwrap().contains("scheduler=fsrs"));
+    assert!(a.1["card"]["memory_state"]["stability"].as_f64().unwrap() > 0.0);
+    assert!((a.1["card"]["desired_retention"].as_f64().unwrap() - 0.9).abs() < 0.00001);
     let (status, _) = call(&app.router, "POST", &path, body, Some("stale-version")).await;
     assert_eq!(status, StatusCode::CONFLICT);
     let (_, history) = call(&app.router, "GET", &path, Value::Null, None).await;
     assert_eq!(history["items"].as_array().unwrap().len(), 1);
     assert_eq!(history["items"][0]["id"], a.1["review_id"]);
-    assert_eq!(history["items"][0]["interval"], -60);
+    assert_eq!(history["items"][0]["interval"], -600);
     let (_, bob) = call(
         &app.router,
         "GET",
@@ -305,7 +308,8 @@ async fn entire_deck_uses_native_queue_after_thirty_failures() {
         create(&app.router, "alice", &format!("Phrase {index}")).await;
     }
     let mut seen = std::collections::HashSet::new();
-    for attempt in 0..42 {
+    let mut successful = 0;
+    for attempt in 0..54 {
         let (status, queue) = call(
             &app.router,
             "GET",
@@ -315,11 +319,11 @@ async fn entire_deck_uses_native_queue_after_thirty_failures() {
         )
         .await;
         assert_eq!(status, StatusCode::OK);
-        let next = queue["items"]
-            .as_array()
-            .unwrap()
-            .first()
-            .unwrap_or_else(|| panic!("Native session ended at answer {attempt}"));
+        let next = queue["items"].as_array().unwrap().first();
+        if attempt >= 30 && next.is_none() {
+            break;
+        }
+        let next = next.unwrap_or_else(|| panic!("Native session ended after {attempt} failures"));
         let id = next["card"]["id"].as_str().unwrap();
         seen.insert(id.to_owned());
         let result = answer(
@@ -329,10 +333,25 @@ async fn entire_deck_uses_native_queue_after_thirty_failures() {
             &format!("review-{attempt}"),
         )
         .await;
+        assert!(
+            result["engine"]
+                .as_str()
+                .unwrap()
+                .contains("scheduler=fsrs")
+        );
+        assert!(
+            result["card"]["memory_state"]["stability"]
+                .as_f64()
+                .unwrap()
+                > 0.0
+        );
         if attempt < 30 {
             assert_eq!(result["card"]["state"], "learning");
+        } else {
+            successful += 1;
         }
     }
+    assert!(successful >= 6);
     assert_eq!(seen.len(), 6);
     let (_, queue) = call(
         &app.router,

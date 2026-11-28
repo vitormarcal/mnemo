@@ -20,10 +20,23 @@ O Anki calcula a fila, a elegibilidade dos cartões, os estados de cada botão,
 aprendizagem, reaprendizagem, calendário e histórico. O Mnemo não implementa
 fórmulas ou seleção próprias de repetição espaçada.
 
-O modo inicial é **Anki clássico**, com padrões nativos: aprendizagem em 1/10
-minutos, graduação nominal em 1 dia e Fácil nominal em 4 dias. Fuzz, antecipação,
-limites diários e virada de dia pertencem ao backend. O intervalo real de Fácil
-pode variar, por exemplo, entre 3 e 5 dias. Os rótulos da interface vêm do Anki.
+O agendamento usa **FSRS nativo do Anki**, com retenção desejada inicial de
+**90%** e os parâmetros padrão fornecidos pelo backend. Cada cartão mantém
+seu estado de memória (estabilidade e dificuldade), atualizado a cada resposta.
+Sem histórico de estudo suficiente, não há parâmetros personalizados nem
+calibração automática dos parâmetros do modelo implementada no Mnemo.
+
+Aprendizagem e reaprendizagem têm um único passo de **10 minutos**. Os demais
+intervalos de Bom/Fácil são calculados pelo FSRS, incluindo o primeiro Fácil;
+não há mais um valor fixo de 4 dias. Fuzz, antecipação, limites diários e virada
+de dia continuam pertencendo ao Anki. Os rótulos vêm do backend oficial.
+Para esquecimento, use **Errei**; **Difícil** significa que você lembrou a resposta
+com esforço. A configuração segue as
+[orientações de FSRS do Anki](https://docs.ankiweb.net/manual/deck-options#fsrs).
+
+Esta versão inicializa coleções novas com FSRS. Coleções antigas com o motor
+clássico retornam `409 legacy_scheduler`, em vez de serem anunciadas como FSRS.
+Os dados de desenvolvimento da versão anterior foram descartados nesta mudança.
 
 ## Executar com mise
 
@@ -250,7 +263,10 @@ Idempotency-Key: <UUID da operação>
 ```
 
 `rating`: `again`, `hard`, `good`, `easy`. A versão é o número de respostas
-registradas pelo Anki. O token expira em 15 minutos e pertence ao cartão e versão
+registradas pelo Anki. `card.memory_state` contém `stability` (dias) e
+`difficulty` (1–10), ou `null` antes da primeira resposta.
+`card.desired_retention` mostra a retenção nativa do cartão após estudá-lo.
+O token expira em 15 minutos e pertence ao cartão e versão
 de origem. Reenvie exatamente o mesmo corpo e chave se uma resposta se perder:
 a resposta original é devolvida sem contar outra revisão. Chaves são únicas por
 aluno. Reutilização indevida, versão antiga ou token inválido retornam 409.
@@ -262,7 +278,10 @@ O ator Rust termina de consumir a resposta mesmo quando o cliente desconecta.
 
 Histórico: `?after=ID_DO_REVLOG&limit=50`, com `next_cursor`. Os campos `interval`
 e `previous_interval` seguem o revlog Anki: positivos em dias e negativos em
-segundos. Revisões manuais podem ter `rating="manual"`.
+segundos. `factor` é o valor bruto do revlog Anki; não é o estado de dificuldade
+do cartão. O campo antigo `ease_factor` foi removido para não sugerir que o
+agendamento FSRS usa o fator de facilidade do SM-2. Revisões manuais podem ter
+`rating="manual"`.
 
 ### Áudio
 
@@ -328,6 +347,7 @@ mudar. Não requer chave de API nem instalar o navegador Edge. Consulte o
 - `src/api.rs`: HTTP, uploads e validação de transporte.
 - `src/web.rs`: interface e controle de acesso local.
 - `backend/worker.py`: adaptação para as APIs oficiais do Anki.
+- `backend/scheduler.py`: configuração inicial de FSRS pela API nativa.
 - `backend/library.py`: paginação, consultas de leitura e índices derivados.
 - `backend/speech.py`: provider Edge, cache de vozes e de MP3.
 - `backend/test_worker.py`: testes com coleções e revlog nativos.

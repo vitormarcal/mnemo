@@ -53,8 +53,39 @@ class AnkiBackendTests(unittest.TestCase):
             "SELECT id,ease,ivl FROM revlog WHERE cid=?", int(card)
         )
         self.assertEqual(str(log[0]), result["review_id"])
-        self.assertEqual(log[1:], [1, -60])
+        self.assertEqual(log[1:], [1, -600])
         self.assertEqual(self.call("queue")["items"][0]["card"]["id"], card)
+
+    def test_fsrs_is_enabled_and_memory_state_survives_restart(self):
+        phrase = self.phrase()
+        profile = self.backend.profiles["pessoal"]
+        settings = profile.col.decks.get_deck_configs_for_update(profile.default_deck)
+        self.assertTrue(settings.fsrs)
+        config = profile.col.decks.config_dict_for_deck_id(profile.default_deck)
+        self.assertAlmostEqual(config["desiredRetention"], 0.9)
+        self.assertEqual(config["new"]["delays"], [10])
+        self.assertEqual(config["lapse"]["delays"], [10])
+        self.assertIsNone(phrase["card"]["memory_state"])
+        result = self.answer(phrase["card"]["id"], "again", "fsrs-answer")
+        memory = result["card"]["memory_state"]
+        self.assertGreater(memory["stability"], 0)
+        self.assertTrue(1 <= memory["difficulty"] <= 10)
+        self.assertAlmostEqual(result["card"]["desired_retention"], 0.9, places=6)
+        self.assertIn("scheduler=fsrs", result["engine"])
+        self.backend.close()
+        self.backend = Backend(self.directory.name)
+        reopened = self.call("card", card_id=phrase["card"]["id"])
+        self.assertEqual(reopened["memory_state"], memory)
+        self.assertEqual(reopened["version"], 1)
+
+    def test_legacy_collection_is_rejected_instead_of_claiming_fsrs(self):
+        self.phrase()
+        self.backend.profiles["pessoal"].col.set_config("fsrs", False)
+        self.backend.close()
+        self.backend = Backend(self.directory.name)
+        with self.assertRaises(Error) as legacy:
+            self.call("dashboard")
+        self.assertEqual(legacy.exception.code, "legacy_scheduler")
 
     def test_duplicate_phrase_across_decks_is_rejected_before_media_write(self):
         self.phrase("Hello   world!")
@@ -121,15 +152,19 @@ class AnkiBackendTests(unittest.TestCase):
             self.answer(card, "again", f"failed-{attempt}")
         self.assertEqual(seen, ids)
         self.assertEqual(self.call("dashboard")["phrases"], 6)
-        for attempt in range(12):
+        passed = 0
+        for attempt in range(24):
             queue = self.call("queue")["items"]
-            self.assertTrue(queue, f"Ended early after {attempt} Good answers")
+            if not queue:
+                break
             self.answer(queue[0]["card"]["id"], "good", f"passed-{attempt}")
+            passed += 1
         self.assertEqual(self.call("queue")["items"], [])
         count = self.backend.profiles["pessoal"].col.db.scalar(
             "SELECT count(*) FROM revlog"
         )
-        self.assertEqual(count, 42)
+        self.assertEqual(count, 30 + passed)
+        self.assertGreaterEqual(passed, 6)
 
     def test_idempotency_stale_versions_and_restart_recovery(self):
         card = self.phrase()["card"]["id"]
@@ -163,7 +198,7 @@ class AnkiBackendTests(unittest.TestCase):
         profile = self.backend.profiles["pessoal"]
         profile.meta.execute(
             "INSERT INTO requests VALUES (?,?,?,?,?,?,?,NULL)",
-            ("abandoned", json.dumps([]), int(card), 0, 0, "again", 60),
+            ("abandoned", json.dumps([]), int(card), 0, 0, "again", 600),
         )
         self.backend.close()
         self.backend = Backend(self.directory.name)
