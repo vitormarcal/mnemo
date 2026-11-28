@@ -4,7 +4,8 @@ module.exports = defineConfig({
   testDir: "./tests/browser",
   timeout: 60_000,
   fullyParallel: true,
-  workers: 2,
+  // Backups restore the whole shared test server, so these flows run serially.
+  workers: 1,
   forbidOnly: !!process.env.CI,
   retries: 0,
   reporter: "list",

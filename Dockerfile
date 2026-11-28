@@ -53,11 +53,12 @@ COPY backend/ backend/
 COPY tests/ tests/
 RUN groupadd --gid 10001 mnemo \
     && useradd --uid 10001 --gid mnemo --create-home mnemo \
-    && mkdir -p /data /home/mnemo/.cargo /app/target \
-    && chown -R mnemo:mnemo /app /data /home/mnemo
+    && mkdir -p /data /backups /home/mnemo/.cargo /app/target \
+    && chown -R mnemo:mnemo /app /data /backups /home/mnemo
 ENV CARGO_HOME=/home/mnemo/.cargo \
     MNEMO_BIND=0.0.0.0:3000 \
     MNEMO_DATA_DIR=/data \
+    MNEMO_BACKUP_DIR=/backups \
     MNEMO_PYTHON=/app/.venv/bin/python
 USER mnemo
 EXPOSE 3000
@@ -71,13 +72,14 @@ FROM python-base AS runtime
 WORKDIR /app
 COPY --from=python-dependencies /app/.venv /app/.venv
 COPY --from=rust-build /out/mnemo /usr/local/bin/mnemo
-COPY backend/__init__.py backend/library.py backend/worker.py backend/scheduler.py backend/speech.py /app/backend/
+COPY backend/__init__.py backend/library.py backend/worker.py backend/backups.py backend/errors.py backend/transfers.py backend/scheduler.py backend/speech.py /app/backend/
 RUN groupadd --gid 10001 mnemo \
     && useradd --uid 10001 --gid mnemo --create-home mnemo \
-    && mkdir -p /data \
-    && chown mnemo:mnemo /data
+    && mkdir -p /data /backups \
+    && chown mnemo:mnemo /data /backups
 ENV MNEMO_BIND=0.0.0.0:3000 \
     MNEMO_DATA_DIR=/data \
+    MNEMO_BACKUP_DIR=/backups \
     MNEMO_PYTHON=/app/.venv/bin/python
 USER mnemo
 EXPOSE 3000

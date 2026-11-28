@@ -19,6 +19,9 @@ pub const MAX_AUDIO: usize = 10 * 1024 * 1024;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/engine", get(engine_info))
+        .route("/backups", get(backups).post(create_backup))
+        .route("/backups/{id}", get(download_backup))
+        .route("/backups/{id}/restore", post(restore_backup))
         .route("/speech/voices", get(voices))
         .route("/speech/preview", post(speech_preview))
         .route(
@@ -37,8 +40,19 @@ pub fn routes() -> Router<AppState> {
             post(upload_phrase).layer(DefaultBodyLimit::max(MAX_AUDIO + 65536)),
         )
         .route("/learners/{learner}/queue", get(queue))
+        .route("/learners/{learner}/reviews/undo", post(undo_review))
+        .route(
+            "/learners/{learner}/collection",
+            get(export_collection)
+                .post(import_collection)
+                .layer(DefaultBodyLimit::max(100 * 1024 * 1024)),
+        )
         .route("/learners/{learner}/examples", post(examples))
         .route("/learners/{learner}/cards/{id}", get(card))
+        .route(
+            "/learners/{learner}/cards/{id}/suspension",
+            axum::routing::patch(suspend_card),
+        )
         .route("/learners/{learner}/cards/{id}/preview", post(preview))
         .route(
             "/learners/{learner}/cards/{id}/reviews",
@@ -48,7 +62,10 @@ pub fn routes() -> Router<AppState> {
             "/learners/{learner}/cards/{id}/deck",
             axum::routing::patch(move_card),
         )
-        .route("/learners/{learner}/notes/{id}", get(note))
+        .route(
+            "/learners/{learner}/notes/{id}",
+            get(note).patch(edit_note).delete(delete_note),
+        )
         .route(
             "/learners/{learner}/notes/{id}/audio",
             get(audio).post(regenerate_audio),
@@ -581,4 +598,224 @@ pub async fn regenerate_audio(
     )
     .await?;
     Ok(Json(state.engine.call("replace_audio",Some(&learner),json!({"note_id":id,"question":context["question"],"expected_audio":context["expected_audio"],"audio":audio})).await?))
+}
+
+#[utoipa::path(get,path="/v1/backups",responses((status=200,body=Vec<Backup>),(status=401,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+pub async fn backups(State(state): State<AppState>) -> Result<Json<Vec<Backup>>, ApiError> {
+    Ok(Json(
+        state.engine.call("backup_list", None, json!({})).await?,
+    ))
+}
+#[utoipa::path(post,path="/v1/backups",responses((status=201,body=Backup),(status=401,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+pub async fn create_backup(
+    State(state): State<AppState>,
+) -> Result<(StatusCode, Json<Backup>), ApiError> {
+    Ok((
+        StatusCode::CREATED,
+        Json(state.engine.call("backup_create", None, json!({})).await?),
+    ))
+}
+#[utoipa::path(get,path="/v1/backups/{id}",params(("id"=String,Path)),responses((status=200,description="Complete Mnemo backup",content_type="application/gzip"),(status=401,body=crate::error::ErrorBody),(status=404,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+pub async fn download_backup(
+    State(state): State<AppState>,
+    ApiPath(id): ApiPath<String>,
+) -> Result<Response, ApiError> {
+    let file: Value = state
+        .engine
+        .call("backup_file", None, json!({"id":id}))
+        .await?;
+    send_file(file, false).await
+}
+#[utoipa::path(post,path="/v1/backups/{id}/restore",params(("id"=String,Path)),request_body=RestoreBackup,responses((status=200,body=RestoreResult),(status=401,body=crate::error::ErrorBody),(status=422,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+pub async fn restore_backup(
+    State(state): State<AppState>,
+    ApiPath(id): ApiPath<String>,
+    ApiJson(input): ApiJson<RestoreBackup>,
+) -> Result<Json<RestoreResult>, ApiError> {
+    if !input.confirm {
+        return Err(ApiError::validation(
+            "Restoration replaces all profiles; confirm must be true",
+        ));
+    }
+    Ok(Json(
+        state
+            .engine
+            .call("backup_restore", None, json!({"id":id}))
+            .await?,
+    ))
+}
+async fn send_file(data: Value, disposable: bool) -> Result<Response, ApiError> {
+    let path = data["path"]
+        .as_str()
+        .ok_or_else(|| ApiError::internal("Missing file path"))?;
+    let filename = data["filename"]
+        .as_str()
+        .ok_or_else(|| ApiError::internal("Missing filename"))?;
+    let file = tokio::fs::File::open(path)
+        .await
+        .map_err(ApiError::internal)?;
+    let length = file.metadata().await.map_err(ApiError::internal)?.len();
+    if disposable {
+        tokio::fs::remove_file(path)
+            .await
+            .map_err(ApiError::internal)?;
+    }
+    Response::builder()
+        .header(
+            "content-type",
+            if filename.ends_with(".tar.gz") {
+                "application/gzip"
+            } else {
+                "application/octet-stream"
+            },
+        )
+        .header("cache-control", "private, no-store")
+        .header("content-length", length)
+        .header(
+            "content-disposition",
+            format!("attachment; filename=\"{filename}\""),
+        )
+        .body(axum::body::Body::from_stream(
+            tokio_util::io::ReaderStream::new(file),
+        ))
+        .map_err(ApiError::internal)
+}
+
+#[utoipa::path(patch,path="/v1/learners/{learner}/notes/{id}",params(("learner"=String,Path),("id"=String,Path)),request_body=EditNote,responses((status=200,body=Note),(status=401,body=crate::error::ErrorBody),(status=409,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+pub async fn edit_note(
+    State(state): State<AppState>,
+    ApiPath((learner, id)): ApiPath<(String, String)>,
+    ApiJson(input): ApiJson<EditNote>,
+) -> Result<Json<Note>, ApiError> {
+    Ok(Json(state.engine.call("edit_note",Some(&learner),json!({"note_id":id,"question":input.question,"answer":input.answer,"expected_revision":input.expected_revision})).await?))
+}
+#[utoipa::path(delete,path="/v1/learners/{learner}/notes/{id}",params(("learner"=String,Path),("id"=String,Path)),request_body=DeleteNote,responses((status=200,body=Deleted),(status=401,body=crate::error::ErrorBody),(status=409,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+pub async fn delete_note(
+    State(state): State<AppState>,
+    ApiPath((learner, id)): ApiPath<(String, String)>,
+    ApiJson(input): ApiJson<DeleteNote>,
+) -> Result<Json<Deleted>, ApiError> {
+    if !input.confirm {
+        return Err(ApiError::validation("Deletion must be confirmed"));
+    }
+    Ok(Json(
+        state
+            .engine
+            .call(
+                "delete_note",
+                Some(&learner),
+                json!({"note_id":id,"expected_revision":input.expected_revision}),
+            )
+            .await?,
+    ))
+}
+#[utoipa::path(patch,path="/v1/learners/{learner}/cards/{id}/suspension",params(("learner"=String,Path),("id"=String,Path)),request_body=SuspendCard,responses((status=200,body=Card),(status=401,body=crate::error::ErrorBody),(status=404,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+pub async fn suspend_card(
+    State(state): State<AppState>,
+    ApiPath((learner, id)): ApiPath<(String, String)>,
+    ApiJson(input): ApiJson<SuspendCard>,
+) -> Result<Json<Card>, ApiError> {
+    Ok(Json(
+        state
+            .engine
+            .call(
+                "suspend_card",
+                Some(&learner),
+                json!({"card_id":id,"suspended":input.suspended}),
+            )
+            .await?,
+    ))
+}
+
+#[utoipa::path(post,path="/v1/learners/{learner}/reviews/undo",params(("learner"=String,Path),("Idempotency-Key"=String,Header)),request_body=UndoReview,responses((status=200,body=UndoResult),(status=401,body=crate::error::ErrorBody),(status=409,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+pub async fn undo_review(
+    State(state): State<AppState>,
+    ApiPath(learner): ApiPath<String>,
+    headers: HeaderMap,
+    ApiJson(input): ApiJson<UndoReview>,
+) -> Result<Json<UndoResult>, ApiError> {
+    let key = headers
+        .get("idempotency-key")
+        .and_then(|h| h.to_str().ok())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| ApiError::validation("Idempotency-Key is required"))?;
+    Ok(Json(
+        state
+            .engine
+            .call(
+                "undo_review",
+                Some(&learner),
+                json!({"review_id":input.review_id,"key":key}),
+            )
+            .await?,
+    ))
+}
+#[utoipa::path(get,path="/v1/learners/{learner}/collection",params(("learner"=String,Path)),responses((status=200,description="Native Anki collection package, including scheduling and media",content_type="application/octet-stream"),(status=401,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+pub async fn export_collection(
+    State(state): State<AppState>,
+    ApiPath(learner): ApiPath<String>,
+) -> Result<Response, ApiError> {
+    let file: Value = state
+        .engine
+        .call("export_collection", Some(&learner), json!({}))
+        .await?;
+    send_file(file, true).await
+}
+#[utoipa::path(post,path="/v1/learners/{learner}/collection",params(("learner"=String,Path)),request_body(content=CollectionUpload,content_type="multipart/form-data"),responses((status=200,body=ImportResult),(status=401,body=crate::error::ErrorBody),(status=422,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+pub async fn import_collection(
+    State(state): State<AppState>,
+    ApiPath(learner): ApiPath<String>,
+    mut multipart: Multipart,
+) -> Result<Json<ImportResult>, ApiError> {
+    use tokio::io::AsyncWriteExt;
+    let temporary = tempfile::NamedTempFile::new().map_err(ApiError::internal)?;
+    let mut output = tokio::fs::File::from_std(temporary.reopen().map_err(ApiError::internal)?);
+    let mut seen = HashSet::new();
+    let mut confirmed = false;
+    let mut size = 0;
+    while let Some(mut field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| ApiError::new(e.status(), "invalid_multipart", e.body_text()))?
+    {
+        let name = field.name().unwrap_or("").to_owned();
+        if !seen.insert(name.clone()) {
+            return Err(ApiError::validation("Duplicate form field"));
+        }
+        match name.as_str() {
+            "confirm" => {
+                confirmed =
+                    field.text().await.map_err(|e| {
+                        ApiError::new(e.status(), "invalid_multipart", e.body_text())
+                    })? == "true";
+            }
+            "package" => {
+                while let Some(chunk) = field
+                    .chunk()
+                    .await
+                    .map_err(|e| ApiError::new(e.status(), "invalid_multipart", e.body_text()))?
+                {
+                    size += chunk.len();
+                    output.write_all(&chunk).await.map_err(ApiError::internal)?;
+                }
+            }
+            _ => return Err(ApiError::validation("Unknown form field")),
+        }
+    }
+    if !confirmed || size == 0 {
+        return Err(ApiError::validation(
+            "A package and confirm=true are required; import replaces this profile",
+        ));
+    }
+    output.flush().await.map_err(ApiError::internal)?;
+    Ok(Json(
+        state
+            .engine
+            .call(
+                "import_collection",
+                Some(&learner),
+                json!({"path":temporary.path()}),
+            )
+            .await?,
+    ))
 }

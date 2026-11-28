@@ -31,11 +31,17 @@ struct Worker {
 }
 
 impl Worker {
-    fn spawn(data: &PathBuf, python: &PathBuf, script: &PathBuf) -> Result<Self, ApiError> {
+    fn spawn(
+        data: &PathBuf,
+        python: &PathBuf,
+        script: &PathBuf,
+        backups: &PathBuf,
+    ) -> Result<Self, ApiError> {
         let mut child = Command::new(python)
             .arg("-u")
             .arg(script)
             .env("MNEMO_DATA_DIR", data)
+            .env("MNEMO_BACKUP_DIR", backups)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -94,15 +100,27 @@ impl Worker {
 
 impl Engine {
     pub fn start(data: PathBuf, python: PathBuf) -> Self {
+        let backups = data.join("backups");
+        Self::start_with_backup_dir(data, python, backups)
+    }
+
+    pub fn start_with_backup_dir(data: PathBuf, python: PathBuf, backups: PathBuf) -> Self {
         Self::start_worker(
             data,
             python,
             PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/backend/worker.py")),
             Duration::from_secs(30),
+            backups,
         )
     }
 
-    fn start_worker(data: PathBuf, python: PathBuf, script: PathBuf, timeout: Duration) -> Self {
+    fn start_worker(
+        data: PathBuf,
+        python: PathBuf,
+        script: PathBuf,
+        timeout: Duration,
+        backups: PathBuf,
+    ) -> Self {
         let (sender, mut receiver) = mpsc::channel::<Call>(8);
         // The actor completes exchanges even if an HTTP caller disconnects.
         // This avoids abandoning a response in the middle of the stdio stream.
@@ -110,7 +128,7 @@ impl Engine {
             let mut worker: Option<Worker> = None;
             while let Some(call) = receiver.recv().await {
                 if worker.is_none() {
-                    match Worker::spawn(&data, &python, &script) {
+                    match Worker::spawn(&data, &python, &script, &backups) {
                         Ok(started) => worker = Some(started),
                         Err(error) => {
                             let _ = call.result.send(Err(error));
@@ -118,8 +136,24 @@ impl Engine {
                         }
                     }
                 }
-                let result =
-                    tokio::time::timeout(timeout, worker.as_mut().unwrap().exchange(&call)).await;
+                let result = tokio::time::timeout(
+                    if [
+                        "delete_note",
+                        "backup_create",
+                        "backup_due",
+                        "backup_restore",
+                        "export_collection",
+                        "import_collection",
+                    ]
+                    .contains(&call.operation.as_str())
+                    {
+                        Duration::from_secs(300)
+                    } else {
+                        timeout
+                    },
+                    worker.as_mut().unwrap().exchange(&call),
+                )
+                .await;
                 let result =
                     match result {
                         Ok(Ok(value)) => {
@@ -203,6 +237,7 @@ mod tests {
                     "/tests/fixtures/fault_worker.py"
                 )),
                 Duration::from_secs(5),
+                directory.path().join("backups"),
             );
             let _: Value = engine.call("health", None, json!({})).await.unwrap();
             Self { engine, directory }

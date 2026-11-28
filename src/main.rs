@@ -20,7 +20,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join(".venv/bin/python"));
     let speech = mnemo::speech::Speech::new(python.clone(), data.join("speech-cache"));
-    let engine = Engine::start(data, python);
+    let backups = env::var_os("MNEMO_BACKUP_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| data.join("backups"));
+    let engine = Engine::start_with_backup_dir(data, python, backups);
     let mut state = AppState::new(engine.clone(), &key)?.with_speech(speech);
     let container_web: bool = env::var("MNEMO_WEB_ALLOW_NON_LOOPBACK")
         .unwrap_or_else(|_| "false".into())
@@ -33,6 +36,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .call("health", None, json!({}))
         .await
         .map_err(|e| format!("Anki backend failed to start: {e:?}"))?;
+    let backup_engine = engine.clone();
+    let backup_task = tokio::spawn(async move {
+        loop {
+            if let Err(error) = backup_engine
+                .call::<serde_json::Value>("backup_due", None, json!({}))
+                .await
+            {
+                tracing::error!(?error, "Automatic backup failed");
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        }
+    });
     let bind: SocketAddr = env::var("MNEMO_BIND")
         .unwrap_or_else(|_| "127.0.0.1:3000".into())
         .parse()?;
@@ -44,6 +59,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )
     .with_graceful_shutdown(shutdown())
     .await?;
+    backup_task.abort();
     let _ = engine
         .call::<serde_json::Value>("shutdown", None, json!({}))
         .await;

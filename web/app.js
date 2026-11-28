@@ -18,6 +18,9 @@ const state = {
   queue: [],
   queueCounts: { new: 0, learning: 0, review: 0 },
   answerCount: 0,
+  sessionAnswers: [],
+  undo: null,
+  undoPending: null,
   reviewedIds: new Set(),
   completedIds: new Set(),
   sessionTotal: 0,
@@ -138,6 +141,12 @@ async function request(
       audio_changed:
         "O áudio mudou em outra sessão. Atualize a lista e tente novamente.",
       duplicate_phrase: "Essa frase já está cadastrada neste perfil.",
+      note_changed:
+        "A frase mudou em outra sessão. Feche e abra a edição novamente.",
+      undo_unavailable:
+        "Esta avaliação não pode mais ser desfeita. Atualize sua sessão.",
+      invalid_archive:
+        "Arquivo inválido ou incompatível. Use uma coleção exportada do Mnemo, mantendo seu tipo de nota e os baralhos.",
     };
     const messages = {
       403: "Abra o Mnemo neste computador usando localhost ou 127.0.0.1.",
@@ -231,6 +240,7 @@ function renderLibrary(items) {
     else if (["learning", "relearning"].includes(phrase.card.state))
       status = "Aprendendo";
     else if (due) status = "Revisar";
+    if (phrase.card.suspended) status = "Suspensa";
     const badge = element(
       "span",
       `phrase-state${isNew ? " new" : due ? " due" : ""}`,
@@ -271,7 +281,28 @@ function renderLibrary(items) {
       speechUi.openRegenerate(phrase),
     );
     const actions = element("div", "phrase-actions");
-    actions.append(move, audioAction);
+    const edit = element("button", "text-button", "Editar");
+    edit.addEventListener("click", () => openEdit(phrase));
+    const suspend = element(
+      "button",
+      "text-button",
+      phrase.card.suspended ? "Retomar" : "Suspender",
+    );
+    suspend.addEventListener("click", async () => {
+      suspend.disabled = true;
+      try {
+        await request(`/cards/${phrase.card.id}/suspension`, {
+          method: "PATCH",
+          body: { suspended: !phrase.card.suspended },
+        });
+        await loadDashboard({ quiet: true });
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        suspend.disabled = false;
+      }
+    });
+    actions.append(move, audioAction, edit, suspend);
     row.append(text, actions, badge);
     fragment.append(row);
   }
@@ -448,6 +479,73 @@ function renderPrompt() {
       : "Seu navegador não oferece leitura em voz alta";
 }
 
+function renderUndo() {
+  for (const button of document.querySelectorAll(".undo-review")) {
+    button.hidden = !state.undo;
+    button.disabled = state.saving || Boolean(state.pending);
+    button.textContent = state.undoPending
+      ? "Tentar desfazer novamente"
+      : "Desfazer avaliação";
+  }
+}
+
+async function undoReview() {
+  if (!state.undo || state.saving || state.pending) return;
+  state.undoPending ||= {
+    reviewId: state.undo.review_id,
+    key: crypto.randomUUID(),
+  };
+  state.saving = true;
+  renderUndo();
+  renderRatings();
+  $("back-button").disabled = true;
+  $("finish-button").disabled = true;
+  $("profile-button").disabled = true;
+  notice("undo-error", "");
+  try {
+    await request("/reviews/undo", {
+      method: "POST",
+      key: state.undoPending.key,
+      body: { review_id: state.undoPending.reviewId },
+    });
+    const queue = await request(`/queue${deckFilter()}`);
+    state.sessionAnswers = state.sessionAnswers.filter(
+      (a) => a.reviewId !== state.undoPending.reviewId,
+    );
+    state.reviewedIds = new Set(state.sessionAnswers.map((a) => a.cardId));
+    state.completedIds.delete(state.undo.card_id);
+    state.answerCount = state.sessionAnswers.length;
+    state.queue = queue.items;
+    state.queueCounts = queue.counts;
+    state.undo = queue.undo;
+    state.undoPending = null;
+    state.saving = false;
+    show("study");
+    await loadCard();
+  } catch (error) {
+    if (error.status === 409 || error.status === 404) {
+      state.undo = null;
+      state.undoPending = null;
+      await loadDashboard();
+      toast(error.message);
+    } else {
+      notice(
+        state.screen === "study" ? "study-error" : "undo-error",
+        error.message,
+      );
+    }
+  } finally {
+    state.saving = false;
+    $("back-button").disabled = false;
+    $("finish-button").disabled = false;
+    $("profile-button").disabled = state.screen === "study";
+    renderUndo();
+    renderRatings();
+  }
+}
+for (const button of document.querySelectorAll(".undo-review"))
+  button.addEventListener("click", undoReview);
+
 function renderRatings() {
   for (const button of document.querySelectorAll("[data-rating]")) {
     const rating = button.dataset.rating;
@@ -456,6 +554,7 @@ function renderRatings() {
     );
     button.disabled =
       state.saving ||
+      Boolean(state.undoPending) ||
       !choice ||
       Boolean(state.pending && state.pending.rating !== rating);
     button.classList.toggle(
@@ -475,6 +574,7 @@ function renderRatings() {
 
 async function loadCard() {
   stopAudio();
+  renderUndo();
   if (!state.queue.length) {
     show("completion");
     $("completion-message").textContent =
@@ -542,6 +642,9 @@ async function startStudy() {
     state.queue = queue.items;
     state.queueCounts = queue.counts;
     state.answerCount = 0;
+    state.sessionAnswers = [];
+    state.undo = queue.undo;
+    state.undoPending = null;
     state.reviewedIds = new Set();
     state.completedIds = new Set();
     state.sessionTotal =
@@ -570,6 +673,7 @@ async function submitRating(rating) {
   if (
     !state.revealed ||
     !state.preview ||
+    state.undoPending ||
     state.saving ||
     (state.pending && state.pending.rating !== rating)
   )
@@ -598,6 +702,8 @@ async function submitRating(rating) {
       },
     });
     const queue = await request(`/queue${deckFilter()}`);
+    state.undo = queue.undo;
+    state.sessionAnswers.push({ cardId: id, reviewId: result.review_id });
     state.reviewedIds.add(id);
     state.answerCount++;
     if (result.card?.state === "review") state.completedIds.add(id);
@@ -627,6 +733,7 @@ async function submitRating(rating) {
   } finally {
     state.saving = false;
     $("back-button").disabled = false;
+    renderUndo();
     renderRatings();
   }
 }
@@ -798,6 +905,7 @@ for (const button of document.querySelectorAll("[data-close]"))
   button.addEventListener("click", () => {
     if (
       speechUi.canClose(button.dataset.close) &&
+      managementCanClose(button.dataset.close) &&
       !(button.dataset.close === "phrase-dialog" && phraseSaving)
     )
       $(button.dataset.close).close();
@@ -807,6 +915,7 @@ for (const dialog of document.querySelectorAll("dialog"))
     if (
       event.target === dialog &&
       speechUi.canClose(dialog.id) &&
+      managementCanClose(dialog.id) &&
       !(dialog.id === "phrase-dialog" && phraseSaving)
     ) {
       const box = dialog.getBoundingClientRect();

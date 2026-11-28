@@ -397,3 +397,130 @@ test("voice catalog still populates if the user types while it is loading", asyn
   await page.locator("#phrase-voice").selectOption("en-GB-SoniaNeural");
   await expect(page.locator("#phrase-voice")).toHaveValue("en-GB-SoniaNeural");
 });
+
+test("edit, suspend, resume and delete phrases from the library", async ({
+  page,
+}) => {
+  await open(page);
+  await add(page);
+  const row = page.locator(".phrase-row").first();
+  await row.getByRole("button", { name: "Editar", exact: true }).click();
+  await page.locator("#edit-question").fill("Goodbye world!");
+  await page.locator("#edit-answer").fill("Adeus mundo!");
+  await page.locator("#save-edit").click();
+  await expect(page.locator("#edit-dialog")).toBeHidden();
+  await expect(row.locator(".phrase-question")).toHaveText("Goodbye world!");
+  await expect(
+    row.getByRole("button", { name: "Gerar áudio", exact: true }),
+  ).toBeVisible();
+  await row.getByRole("button", { name: "Suspender", exact: true }).click();
+  await expect(row.locator(".phrase-state")).toHaveText("Suspensa");
+  await expect(page.locator("#pending-count")).toHaveText("0");
+  await row.getByRole("button", { name: "Retomar", exact: true }).click();
+  await expect(page.locator("#pending-count")).toHaveText("1");
+  await row.getByRole("button", { name: "Editar", exact: true }).click();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.locator("#delete-phrase").click();
+  await expect(page.locator("#edit-dialog")).toBeHidden();
+  await expect(page.locator("#phrase-count")).toHaveText("0");
+});
+
+test("undo from completion survives a lost response and produces a fresh review", async ({
+  page,
+}) => {
+  await open(page);
+  await add(page);
+  await page.locator("#start-button").click();
+  await answer(page, "easy");
+  await expect(page.locator("#completion")).toBeVisible();
+  let lose = true;
+  const keys = [];
+  await page.route("**/reviews/undo", async (route) => {
+    keys.push(route.request().headers()["idempotency-key"]);
+    const response = await route.fetch();
+    if (lose) {
+      lose = false;
+      await route.abort("failed");
+    } else await route.fulfill({ response });
+  });
+  const undo = page.locator("#completion .undo-review");
+  await undo.click();
+  await expect(undo).toHaveText("Tentar desfazer novamente");
+  await undo.click();
+  await expect(page.locator("#study")).toBeVisible();
+  expect(keys).toHaveLength(2);
+  expect(keys[0]).toBe(keys[1]);
+  await expect(page.locator("#review-position")).toHaveText(
+    "Revisão 1 · 1 pendente",
+  );
+  await answer(page, "easy");
+  await expect(page.locator("#completion-message")).toHaveText(
+    "1 frase revisada.",
+  );
+});
+
+test("backup restore and Anki package roundtrip through the data dialog", async ({
+  page,
+}) => {
+  await open(page);
+  await add(page, "Saved phrase");
+  await page.locator("#manage-button").click();
+  await expect(page.locator("#manage-message")).toHaveText("Concluído.");
+  await page.locator("#create-backup").click();
+  await expect(page.locator("#manage-message")).toHaveText("Concluído.");
+  const newest = page.locator(".backup-row").first();
+  const downloading = page.waitForEvent("download");
+  await newest.getByRole("button", { name: "Baixar", exact: true }).click();
+  expect((await downloading).suggestedFilename()).toMatch(/\.tar\.gz$/);
+  await expect(page.locator("#manage-message")).toHaveText("Concluído.");
+  const exporting = page.waitForEvent("download");
+  await page.locator("#export-collection").click();
+  const packagePath = await (await exporting).path();
+  await expect(page.locator("#manage-message")).toHaveText("Concluído.");
+  await page.locator('[data-close="manage-dialog"]').click();
+  await add(page, "Later phrase");
+  await expect(page.locator("#phrase-count")).toHaveText("2");
+  await page.locator("#manage-button").click();
+  await expect(page.locator("#manage-message")).toHaveText("Concluído.");
+  page.once("dialog", (dialog) => dialog.accept());
+  await newest.getByRole("button", { name: "Restaurar", exact: true }).click();
+  await expect(page.locator("#manage-message")).toHaveText("Concluído.");
+  await expect(page.locator("#phrase-count")).toHaveText("1");
+  await page.locator("#import-package").setInputFiles(packagePath);
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.locator("#import-collection").click();
+  await expect(page.locator("#manage-message")).toHaveText("Concluído.");
+  await expect(page.locator("#phrase-count")).toHaveText("1");
+  await expect(page.locator("#manage-error")).toBeHidden();
+});
+
+test("a pending undo blocks subsequent answers until its result is recovered", async ({
+  page,
+}) => {
+  await open(page);
+  await add(page, "First phrase");
+  await add(page, "Second phrase");
+  await page.locator("#start-button").click();
+  await answer(page, "easy");
+  let first = true;
+  await page.route("**/reviews/undo", async (route) => {
+    const response = await route.fetch();
+    if (first) {
+      first = false;
+      await route.abort("failed");
+    } else await route.fulfill({ response });
+  });
+  const undo = page.locator("#study .undo-review");
+  await undo.click();
+  await expect(undo).toHaveText("Tentar desfazer novamente");
+  await page.locator("#reveal-button").click();
+  await expect(page.locator('[data-rating="easy"]')).toBeDisabled();
+  await undo.click();
+  await expect(page.locator("#review-position")).toHaveText(
+    "Revisão 1 · 2 pendentes",
+  );
+  await answer(page, "easy");
+  await expect(page.locator("#review-position")).toHaveText(
+    "Revisão 2 · 1 pendente",
+  );
+});

@@ -1356,3 +1356,36 @@ input[type="file"]::file-selector-button {
     align-items: flex-start;
   }
 }
+
+.backup-list {
+  max-height: 230px;
+  overflow-y: auto;
+  margin: 16px 0;
+}
+.backup-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid #e5e8ec;
+  padding: 10px 0;
+  font-size: 13px;
+}
+.backup-row span {
+  flex: 1;
+}
+#manage-dialog hr {
+  border: 0;
+  border-top: 1px solid #e5e8ec;
+  margin: 24px 0;
+}
+#manage-dialog h3 {
+  font-size: 16px;
+}
+#manage-dialog label {
+  margin-top: 18px;
+}
+#completion .undo-review {
+  display: block;
+  margin: 18px auto;
+}

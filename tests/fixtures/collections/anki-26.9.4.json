@@ -1,0 +1,12 @@
+{
+  "engine": "anki/26.09.4;scheduler=fsrs",
+  "sha256": "239995f6cfcfc59607104dc538c28c5b0d9a2519d0fad0d666757ec9591fb2e7",
+  "card_id": "1795828530172",
+  "note_id": "1795828530172",
+  "review_id": "1795828530174",
+  "memory_state": {
+    "stability": 8.295599937438965,
+    "difficulty": 1.0
+  },
+  "audio_sha256": "c478aa344762bbe987f9e0da81c5aeaad187d202572261657f3df4860a659854"
+}

@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="/assets/app.css" />
     <script src="/assets/speech.js" defer></script>
     <script src="/assets/app.js" defer></script>
+    <script src="/assets/manage.js" defer></script>
   </head>
   <body>
     <header class="site-header">
@@ -90,6 +91,9 @@
 
       <section class="library" aria-labelledby="library-title">
         <div class="section-heading">
+          <button id="manage-button" class="text-button">
+            Dados e backups
+          </button>
           <h2 id="library-title">
             Frases <span class="count-badge" id="library-count">0</span>
           </h2>
@@ -211,6 +215,9 @@
         </button>
       </section>
       <div class="study-bottom">
+        <button class="text-button undo-review" hidden>
+          Desfazer avaliação
+        </button>
         <div class="review-position">
           <span id="review-position">Revisão 1 de 1</span
           ><span class="queue-breakdown" id="queue-breakdown"></span>
@@ -231,6 +238,8 @@
       <div class="completion-icon" aria-hidden="true">✓</div>
       <h1>Sessão concluída</h1>
       <p id="completion-message"></p>
+      <button class="text-button undo-review" hidden>Desfazer avaliação</button>
+      <p id="undo-error" class="notice error" role="alert" hidden></p>
       <button id="finish-button" class="button primary">
         Voltar para minhas frases <span aria-hidden="true">→</span>
       </button>
@@ -468,6 +477,87 @@
           </button>
         </div>
       </form>
+    </dialog>
+    <dialog id="edit-dialog">
+      <form id="edit-form">
+        <div class="dialog-heading">
+          <h2>Editar frase</h2>
+          <button
+            type="button"
+            class="close-button"
+            data-close="edit-dialog"
+            aria-label="Fechar"
+          >
+            ×
+          </button>
+        </div>
+        <label for="edit-question">Frase original</label
+        ><textarea
+          id="edit-question"
+          rows="3"
+          maxlength="2000"
+          required
+        ></textarea>
+        <label for="edit-answer">Tradução ou resposta</label
+        ><textarea
+          id="edit-answer"
+          rows="3"
+          maxlength="2000"
+          required
+        ></textarea>
+        <p class="field-help">
+          Ao alterar a frase original, gere um novo áudio após salvar. O
+          progresso de estudo é preservado.
+        </p>
+        <p id="edit-error" class="notice error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <button type="button" class="button secondary" id="delete-phrase">
+            Excluir frase</button
+          ><button class="button primary" id="save-edit">
+            Salvar alterações
+          </button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="manage-dialog">
+      <div class="dialog-heading">
+        <h2>Dados e backups</h2>
+        <button
+          type="button"
+          class="close-button"
+          data-close="manage-dialog"
+          aria-label="Fechar"
+        >
+          ×
+        </button>
+      </div>
+      <p class="field-help">
+        Backups completos a cada 6 horas, com as 30 cópias mais recentes.
+        Incluem todos os perfis, histórico e áudios.
+      </p>
+      <button class="button secondary" id="create-backup">
+        Criar backup agora
+      </button>
+      <div id="backup-list" class="backup-list"></div>
+      <hr />
+      <h3>Trocar dados com o Anki</h3>
+      <p class="field-help">
+        Exporte este perfil como .colpkg para abrir no Anki Desktop. Para
+        retornar, exporte a coleção pelo Anki, mantendo os baralhos Mnemo e o
+        tipo de nota. Importar substitui este perfil e cria um backup antes.
+      </p>
+      <button class="button secondary" id="export-collection">
+        Exportar para o Anki
+      </button>
+      <form id="import-form">
+        <label for="import-package">Coleção do Anki (.colpkg, até 100 MB)</label
+        ><input id="import-package" type="file" accept=".colpkg" required />
+        <button class="button secondary" id="import-collection">
+          Importar e substituir perfil
+        </button>
+      </form>
+      <p id="manage-message" role="status" hidden></p>
+      <p id="manage-error" class="notice error" role="alert" hidden></p>
     </dialog>
     <div id="toast" class="toast" role="status" hidden></div>
   </body>

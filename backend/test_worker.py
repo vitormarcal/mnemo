@@ -197,7 +197,7 @@ class AnkiBackendTests(unittest.TestCase):
         card = self.phrase()["card"]["id"]
         profile = self.backend.profiles["pessoal"]
         profile.meta.execute(
-            "INSERT INTO requests VALUES (?,?,?,?,?,?,?,NULL)",
+            "INSERT INTO requests (key,fingerprint,card_id,version,previous_log,rating,interval_seconds,response) VALUES (?,?,?,?,?,?,?,NULL)",
             ("abandoned", json.dumps([]), int(card), 0, 0, "again", 600),
         )
         self.backend.close()

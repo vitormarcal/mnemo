@@ -11,6 +11,7 @@ services:
       MNEMO_API_KEY: ${MNEMO_API_KEY:?Defina MNEMO_API_KEY no arquivo .env}
       MNEMO_BIND: 0.0.0.0:3000
       MNEMO_DATA_DIR: /data
+      MNEMO_BACKUP_DIR: /backups
       MNEMO_PYTHON: /app/.venv/bin/python
       # Docker forwards loopback-published requests through its bridge network.
       MNEMO_WEB_ALLOW_NON_LOOPBACK: "true"
@@ -20,6 +21,7 @@ services:
       - "127.0.0.1:${MNEMO_HTTP_PORT:-3000}:3000"
     volumes:
       - data:/data
+      - backups:/backups
       - cargo-cache:/home/mnemo/.cargo
       - cargo-target:/app/target
     stop_grace_period: 40s
@@ -47,6 +49,7 @@ services:
           action: rebuild
 
 volumes:
+  backups:
   data:
   cargo-cache:
   cargo-target:

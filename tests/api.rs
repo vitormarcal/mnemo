@@ -519,6 +519,16 @@ async fn openapi_describes_all_existing_operations_and_their_client_contracts() 
     assert_eq!(status, StatusCode::OK);
     let paths = doc["paths"].as_object().unwrap();
     let operations = [
+        ("/v1/backups", "get"),
+        ("/v1/backups", "post"),
+        ("/v1/backups/{id}", "get"),
+        ("/v1/backups/{id}/restore", "post"),
+        ("/v1/learners/{learner}/reviews/undo", "post"),
+        ("/v1/learners/{learner}/collection", "get"),
+        ("/v1/learners/{learner}/collection", "post"),
+        ("/v1/learners/{learner}/notes/{id}", "patch"),
+        ("/v1/learners/{learner}/notes/{id}", "delete"),
+        ("/v1/learners/{learner}/cards/{id}/suspension", "patch"),
         ("/v1/speech/voices", "get"),
         ("/v1/speech/preview", "post"),
         ("/v1/learners/{learner}/decks/{id}/speech", "patch"),
@@ -917,5 +927,208 @@ async fn slow_speech_does_not_block_native_review_actor() {
     std::fs::write(cache.join("release"), "").unwrap();
     let (status, response) = request.await.unwrap();
     assert_eq!(status, StatusCode::CREATED, "{response}");
+    app.close().await;
+}
+
+#[tokio::test]
+async fn management_conflicts_suspension_and_native_undo_are_exposed_over_http() {
+    let app = App::new().await;
+    let phrase = create(&app.router, "alice", "Hello").await;
+    let cid = phrase["card"]["id"].as_str().unwrap();
+    let nid = phrase["note"]["id"].as_str().unwrap();
+    let note_path = format!("/v1/learners/alice/notes/{nid}");
+    let (_,edited)=call(&app.router,"PATCH",&note_path,json!({"question":"Goodbye","answer":"Adeus","expected_revision":phrase["note"]["revision"]}),None).await;
+    assert_eq!(edited["content"]["question"], "Goodbye");
+    let (status,_)=call(&app.router,"PATCH",&note_path,json!({"question":"Stale","answer":"Antiga","expected_revision":phrase["note"]["revision"]}),None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let suspension = format!("/v1/learners/alice/cards/{cid}/suspension");
+    let (status, card) = call(
+        &app.router,
+        "PATCH",
+        &suspension,
+        json!({"suspended":true}),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(card["suspended"], true);
+    let (_, q) = call(
+        &app.router,
+        "GET",
+        "/v1/learners/alice/queue",
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(q["counts"]["new"], 0);
+    call(
+        &app.router,
+        "PATCH",
+        &suspension,
+        json!({"suspended":false}),
+        None,
+    )
+    .await;
+    let (_, preview) = call(
+        &app.router,
+        "POST",
+        &format!("/v1/learners/alice/cards/{cid}/preview"),
+        Value::Null,
+        None,
+    )
+    .await;
+    let (_, answer) = call(
+        &app.router,
+        "POST",
+        &format!("/v1/learners/alice/cards/{cid}/reviews"),
+        json!({"rating":"easy","expected_version":0,"review_token":preview["review_token"]}),
+        Some("answer"),
+    )
+    .await;
+    let (status, _) = call(
+        &app.router,
+        "POST",
+        "/v1/learners/alice/reviews/undo",
+        json!({"review_id":answer["review_id"]}),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, undone) = call(
+        &app.router,
+        "POST",
+        "/v1/learners/alice/reviews/undo",
+        json!({"review_id":answer["review_id"]}),
+        Some("undo"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(undone["card"]["version"], 0);
+    let (status, _) = call(
+        &app.router,
+        "DELETE",
+        &note_path,
+        json!({"expected_revision":edited["revision"],"confirm":false}),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = call(
+        &app.router,
+        "DELETE",
+        &note_path,
+        json!({"expected_revision":edited["revision"],"confirm":true}),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    app.close().await;
+}
+
+#[tokio::test]
+async fn backup_download_restore_and_streamed_package_replace_roundtrip() {
+    let app = App::new().await;
+    let phrase = create(&app.router, "alice", "Original").await;
+    let (status, backup) = call(&app.router, "POST", "/v1/backups", Value::Null, None).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let response = app
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/v1/backups/{}", backup["id"].as_str().unwrap()))
+                .header("authorization", format!("Bearer {KEY}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        response.headers()["content-disposition"]
+            .to_str()
+            .unwrap()
+            .contains(".tar.gz")
+    );
+    assert_eq!(response.headers()["content-type"], "application/gzip");
+    let archive = to_bytes(response.into_body(), 10 * 1024 * 1024)
+        .await
+        .unwrap();
+    assert_eq!(&archive[..2], b"\x1f\x8b");
+    create(&app.router, "alice", "Later").await;
+    let restore = format!("/v1/backups/{}/restore", backup["id"].as_str().unwrap());
+    let (status, _) = call(
+        &app.router,
+        "POST",
+        &restore,
+        json!({"confirm":false}),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = call(&app.router, "POST", &restore, json!({"confirm":true}), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, dashboard) = call(
+        &app.router,
+        "GET",
+        "/v1/learners/alice/dashboard",
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(dashboard["phrases"], 1);
+    let response = app
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/v1/learners/alice/collection")
+                .header("authorization", format!("Bearer {KEY}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let package = to_bytes(response.into_body(), 10 * 1024 * 1024)
+        .await
+        .unwrap();
+    assert_eq!(&package[..2], b"PK");
+    create(&app.router, "alice", "After export").await;
+    let mut multipart=b"--boundary\r\nContent-Disposition: form-data; name=\"confirm\"\r\n\r\ntrue\r\n--boundary\r\nContent-Disposition: form-data; name=\"package\"; filename=\"collection.colpkg\"\r\nContent-Type: application/octet-stream\r\n\r\n".to_vec();
+    multipart.extend_from_slice(&package);
+    multipart.extend_from_slice(b"\r\n--boundary--\r\n");
+    let response = app
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/learners/alice/collection")
+                .header("authorization", format!("Bearer {KEY}"))
+                .header("content-type", "multipart/form-data; boundary=boundary")
+                .body(Body::from(multipart))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let result: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+            .unwrap();
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["phrases"], 1);
+    let (_, note) = call(
+        &app.router,
+        "GET",
+        &format!(
+            "/v1/learners/alice/notes/{}",
+            phrase["note"]["id"].as_str().unwrap()
+        ),
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(note["content"]["question"], "Original");
     app.close().await;
 }

@@ -7,6 +7,15 @@ import unicodedata
 from anki.utils import split_fields
 
 
+def field_text(collection, value):
+    # Desktop's editor may add HTML. Plain Mnemo text is escaped before storage.
+    if "<" in value:
+        return collection._backend.html_to_text_line(
+            text=value, preserve_media_filenames=False
+        )
+    return html.unescape(value)
+
+
 def phrase_key(value):
     return " ".join(unicodedata.normalize("NFC", value).split()).casefold()
 
@@ -25,7 +34,7 @@ class PhraseLibrary:
         self.stats = {}
 
     def _index(self, note_id, fields):
-        question = html.unescape(fields[self.question_field])
+        question = field_text(self.col, fields[self.question_field])
         self.questions.setdefault(phrase_key(question), note_id)
         self.external_ids.add(html.unescape(fields[self.external_field]))
         self.words[note_id] = {

@@ -79,6 +79,16 @@ pessoal. Falhas salvam screenshots e traces em `test-results/`.
 Os testes de processo interrompem o worker real antes/depois do commit e
 exercitam timeout e desconexão HTTP. As barreiras são exclusivas dos fixtures
 em `tests/fixtures/`, sem operações de teste expostas na API.
+Os testes novos cobrem restauração interrompida/corrompida, edição concorrente,
+suspensão, desfazer com falha após commit e ida e volta de coleção/mídia pelo
+backend oficial. Em Linux, o teste de longo prazo compila um pequeno shim C de
+relógio (`cc` necessário) que avança também o relógio do Rust nativo, preservando
+os timers monotônicos: virada do dia, limites diários, aprendizagem e 60 dias de
+atraso. Em outros ambientes esse teste é marcado como ignorado.
+Uma coleção FSRS congelada em `tests/fixtures/collections/` serve de contrato para
+futuras atualizações do pacote Anki; ela não deve ser regenerada para esconder
+incompatibilidades. Antes de atualizar dependências, crie um backup e execute os
+checks e testes. Ainda não há uma matriz de versões diferentes do Anki.
 
 ## Docker
 
@@ -110,6 +120,7 @@ atualize a aba do navegador. O modo Watch segue a
 [documentação do Compose](https://docs.docker.com/compose/how-tos/file-watch/).
 
 O volume `mnemo-dev_data` guarda as coleções e mídia, separado de `./data/`.
+O volume `mnemo-dev_backups` guarda as cópias completas em `/backups`.
 Os volumes de Cargo aceleram testes executados dentro do container. Para executar
 os testes Rust/Python nesse ambiente:
 
@@ -139,6 +150,7 @@ mise exec -- docker run --rm --init \
   --env TZ=America/Sao_Paulo \
   --publish 127.0.0.1:3000:3000 \
   --mount type=volume,source=mnemo-data,target=/data \
+  --mount type=volume,source=mnemo-backups,target=/backups \
   mnemo:local
 ```
 
@@ -166,9 +178,37 @@ idempotência de transporte e a preferência de voz/velocidade por baralho. Não
 interpretar identificadores de alunos como caminhos.
 
 O worker acessa as coleções sequencialmente no mesmo thread, mantendo até oito
-abertas. Um lock impede dois processos Mnemo de usar o mesmo diretório. Para
-abrir uma coleção no Anki Desktop, pare o Mnemo antes. Para backup, pare o
-serviço e copie `data/` inteiro, incluindo mídia e metadados de idempotência.
+abertas. Um lock impede dois processos Mnemo de usar o mesmo diretório.
+Use a exportação `.colpkg` para trocar dados com o Anki Desktop. Se optar por
+abrir diretamente os arquivos internos, pare o Mnemo antes; nunca abra a mesma
+coleção nos dois programas ao mesmo tempo.
+
+### Backups e restauração
+
+Em **Dados e backups**, crie, baixe e restaure backups. O serviço verifica a cada
+minuto se a última cópia tem mais de 6 horas, mantendo as 30 mais recentes.
+O backup fecha as coleções e inclui todos os perfis, mídia e metadados de transporte,
+com um manifesto de checksums SHA-256. O cache de síntese é descartável e não é incluído.
+Falhas de backup são registradas nos logs. Copie ou baixe arquivos para outro local:
+um volume no mesmo computador não protege contra perda do disco.
+
+Fora do Docker, o destino padrão é `data/backups`; configure `MNEMO_BACKUP_DIR`
+para outro caminho. No Compose, o destino é o volume separado `mnemo-dev_backups`.
+Restaurar substitui **todos os perfis** e exige `confirm: true`. O arquivo é
+validado antes da substituição, e uma cópia dos dados atuais é criada antes.
+A troca usa um journal: após interrupção, a inicialização recupera a coleção
+anterior se a substituição não tiver sido concluída. Tokens de preview são descartados.
+
+Endpoints globais, sem o prefixo `/learners/{learner}`:
+
+- `GET /v1/backups`: listar cópias (`id`, `created_at`, `size`).
+- `POST /v1/backups`: criar uma cópia consistente.
+- `GET /v1/backups/{id}`: baixar o arquivo `.tar.gz`.
+- `POST /v1/backups/{id}/restore`: restaurar com `{"confirm":true}`;
+  retorna também `safety_backup`, identificador da cópia anterior à restauração.
+
+As cópias continuam disponíveis após restaurar. Não é preciso parar o serviço
+para usar esses endpoints; o ator serializa o acesso às coleções.
 
 O perfil inicial é `pessoal`. Perfis separam dados e não são contas com senha.
 Os baralhos ficam sob uma raiz `Mnemo`, oculta na interface, para permitir estudar
@@ -283,6 +323,69 @@ do cartão. O campo antigo `ease_factor` foi removido para não sugerir que o
 agendamento FSRS usa o fator de facilidade do SM-2. Revisões manuais podem ter
 `rating="manual"`.
 
+### Editar, excluir e suspender
+
+Na biblioteca, **Editar** altera frase e tradução preservando o cartão e seu
+histórico. Alterar o texto original remove a referência ao áudio anterior;
+gere outro pelo botão da biblioteca. O arquivo anterior fica na mídia do Anki.
+**Excluir frase** remove nota, cartão e histórico, após criar um backup completo.
+**Suspender** retira o cartão da fila; **Retomar** devolve a elegibilidade ao Anki.
+
+- `PATCH /notes/{id}`: `question`, `answer`, `expected_revision`.
+- `DELETE /notes/{id}`: `expected_revision`, `confirm: true`.
+- `PATCH /cards/{id}/suspension`: `{"suspended":true}` ou `false`.
+
+`note.revision` é uma revisão opaca do conteúdo. Reenvie-a para impedir que uma
+edição antiga sobrescreva outra sessão; conflitos retornam `409 note_changed`.
+A validação de duplicidade continua valendo para edições.
+
+### Desfazer a última avaliação
+
+A fila retorna `undo: {review_id, card_id}` quando o último passo nativo é uma
+avaliação desfazível, ou `null`. A interface oferece **Desfazer avaliação** durante
+a revisão e na conclusão. A operação usa `Collection.undo()`; restaura estado
+FSRS, revlog e contadores diários do Anki, sem fórmulas próprias.
+
+```http
+POST /v1/learners/pessoal/reviews/undo
+Authorization: Bearer <chave>
+Idempotency-Key: <UUID da operação>
+Content-Type: application/json
+
+{"review_id":"<ID da última avaliação>"}
+```
+
+Repita a mesma chave/corpo se a resposta se perder. A intenção de desfazer é
+persistida e recuperada após falha entre o commit nativo e a resposta. A chave da
+avaliação desfeita passa a retornar `409 review_undone`; tokens antigos são
+invalidados, inclusive quando `card.version` volta ao número anterior.
+
+Há um nível de desfazer. Outra alteração na coleção ou seu fechamento
+(reinício, backup, exportação ou troca após oito perfis abertos) encerra essa
+possibilidade. O backend retorna `409 undo_unavailable` quando ela expirou.
+
+### Troca com Anki Desktop
+
+Em **Dados e backups**, exporte o perfil para `.colpkg`. A exportação oficial
+inclui os baralhos, FSRS, histórico, IDs e áudio. Importe esse arquivo num perfil
+separado do Anki Desktop: importar `.colpkg` substitui a coleção desse perfil.
+Para voltar, exporte a **coleção completa**, incluindo mídia, pelo Anki.
+
+- `GET /collection`: baixar o pacote nativo do perfil.
+- `POST /collection`: multipart com `package` e `confirm=true`, até 100 MiB.
+
+O Mnemo valida o pacote em uma pasta temporária, cria um backup completo e então
+substitui somente o perfil de destino. Outros perfis são preservados.
+Preferências de voz locais são mantidas para baralhos cujos IDs continuem iguais;
+tokens e caches de idempotência anteriores à importação são descartados.
+
+O suporte é a coleções **originadas no Mnemo**, com FSRS, tipo `Mnemo Phrase`
+(um cartão por nota) e cartões sob o baralho `Mnemo`. Coleções genéricas,
+baralhos renomeados fora dessa raiz ou frases duplicadas são rejeitados antes da
+troca. Edições textuais com HTML do editor do Anki são convertidas para texto na
+API. Não há merge entre coleções, `.apkg`, sincronização automática ou AnkiWeb.
+A interoperabilidade é testada pela biblioteca oficial; não depende da GUI instalada.
+
 ### Áudio
 
 O multipart aceita `question`, `answer`, `deck_id`, `external_id` e `audio`.
@@ -347,6 +450,9 @@ mudar. Não requer chave de API nem instalar o navegador Edge. Consulte o
 - `src/api.rs`: HTTP, uploads e validação de transporte.
 - `src/web.rs`: interface e controle de acesso local.
 - `backend/worker.py`: adaptação para as APIs oficiais do Anki.
+- `backend/backups.py`: snapshots completos e restauração recuperável.
+- `backend/transfers.py`: importação e exportação nativas `.colpkg`.
+- `web/manage.js`: edição e manutenção de dados.
 - `backend/scheduler.py`: configuração inicial de FSRS pela API nativa.
 - `backend/library.py`: paginação, consultas de leitura e índices derivados.
 - `backend/speech.py`: provider Edge, cache de vozes e de MP3.

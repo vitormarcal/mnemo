@@ -36,6 +36,7 @@ pub struct Content {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct Note {
+    pub revision: String,
     pub id: String,
     pub content: Content,
     pub external_id: Option<String>,
@@ -63,6 +64,7 @@ pub struct Counts {
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct Queue {
+    pub undo: Option<UndoTarget>,
     pub items: Vec<Phrase>,
     pub counts: Counts,
     pub engine: String,
@@ -247,4 +249,73 @@ pub struct MemoryState {
     pub stability: f32,
     /// FSRS difficulty, between 1 and 10.
     pub difficulty: f32,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct Backup {
+    pub id: String,
+    pub created_at: String,
+    pub size: u64,
+}
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RestoreBackup {
+    pub confirm: bool,
+}
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct RestoreResult {
+    pub restored: bool,
+    pub safety_backup: String,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EditNote {
+    pub question: String,
+    pub answer: String,
+    pub expected_revision: String,
+}
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteNote {
+    pub expected_revision: String,
+    pub confirm: bool,
+}
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct Deleted {
+    pub deleted: bool,
+}
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SuspendCard {
+    pub suspended: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct UndoTarget {
+    pub review_id: String,
+    pub card_id: String,
+}
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UndoReview {
+    pub review_id: String,
+}
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct UndoResult {
+    pub review_id: String,
+    pub card: Card,
+    pub engine: String,
+}
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct ImportResult {
+    pub imported: bool,
+    pub phrases: usize,
+    pub safety_backup: String,
+}
+#[derive(Debug, ToSchema)]
+pub struct CollectionUpload {
+    #[schema(value_type=String,format=Binary)]
+    pub package: String,
+    pub confirm: bool,
 }

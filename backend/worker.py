@@ -29,23 +29,23 @@ from anki.errors import NotFoundError
 from anki.scheduler.v3 import SchedulingStates
 
 if __package__:
-    from .library import PhraseLibrary
+    from .backups import Backups
+    from .errors import Error
+    from .library import PhraseLibrary, field_text
     from .scheduler import configure_fsrs
+    from .transfers import export_collection, import_collection
 else:
-    from library import PhraseLibrary
+    from backups import Backups
+    from errors import Error
+    from library import PhraseLibrary, field_text
     from scheduler import configure_fsrs
+    from transfers import export_collection, import_collection
 
 VERSION = importlib.metadata.version("anki")
 ENGINE = f"anki/{VERSION};scheduler=fsrs"
 RATINGS = {"again": 0, "hard": 1, "good": 2, "easy": 3}
 MAX_AUDIO = 10 * 1024 * 1024
 ROOT_DECK = "Mnemo"
-
-
-class Error(Exception):
-    def __init__(self, status: int, code: str, message: str):
-        self.status, self.code, self.message = status, code, message
-        super().__init__(message)
 
 
 def valid_text(value, label, maximum=200, multiline=False):
@@ -127,6 +127,17 @@ class Profile:
                 deck_id INTEGER PRIMARY KEY, voice TEXT NOT NULL, rate INTEGER NOT NULL
             );
         """)
+        if "invalidated" not in {
+            row[1] for row in self.meta.execute("PRAGMA table_info(requests)")
+        }:
+            self.meta.execute(
+                "ALTER TABLE requests ADD COLUMN invalidated INTEGER NOT NULL DEFAULT 0"
+            )
+        self.meta.execute("""CREATE TABLE IF NOT EXISTS undo_intents (
+            key TEXT PRIMARY KEY, review_key TEXT NOT NULL, review_id TEXT NOT NULL,
+            card_id INTEGER NOT NULL, version INTEGER NOT NULL, response TEXT
+        )""")
+        self.latest_review = None
         if fresh:
             model = self.col.models.new("Mnemo Phrase")
             for name in ("Question", "Answer", "Audio", "ExternalId"):
@@ -262,18 +273,69 @@ class Profile:
             "lapses": card.lapses,
         }
 
+    @staticmethod
+    def note_revision(note):
+        return hashlib.sha256(
+            json.dumps(note.fields, ensure_ascii=False).encode()
+        ).hexdigest()
+
+    def checked_note(self, note_id, expected_revision):
+        note = self.get_note(note_id)
+        if self.note_revision(note) != expected_revision:
+            raise Error(409, "note_changed", "Phrase changed; reload before editing")
+        return note
+
+    def edit_note(self, note_id, question, answer, expected_revision):
+        note = self.checked_note(note_id, expected_revision)
+        question = valid_text(question, "question", 2000, multiline=True)
+        answer = valid_text(answer, "answer", 2000, multiline=True)
+        duplicate = self.library.find(question)
+        if duplicate is not None and duplicate != note.id:
+            raise Error(
+                409, "duplicate_phrase", "Phrase already exists in this profile"
+            )
+        if question != field_text(self.col, note["Question"]):
+            note["Audio"] = ""
+        note["Question"], note["Answer"] = html.escape(question), html.escape(answer)
+        self.col.update_note(note)
+        self.library = PhraseLibrary(self.col, self.model)
+        for cid in note.card_ids():
+            self.meta.execute("DELETE FROM previews WHERE card_id=?", (cid,))
+        return self.note_data(note)
+
+    def delete_note(self, note_id, expected_revision):
+        note = self.checked_note(note_id, expected_revision)
+        ids = note.card_ids()
+        self.col.remove_notes([note.id])
+        for cid in ids:
+            self.meta.execute("DELETE FROM previews WHERE card_id=?", (cid,))
+        self.library = PhraseLibrary(self.col, self.model)
+        return {"deleted": True}
+
+    def suspend_card(self, card_id, suspended):
+        card = self.get_card(card_id)
+        if not isinstance(suspended, bool):
+            raise Error(422, "validation_error", "suspended must be a boolean")
+        if suspended:
+            self.col.sched.suspend_cards([card.id])
+        else:
+            self.col.sched.unsuspend_cards([card.id])
+        self.meta.execute("DELETE FROM previews WHERE card_id=?", (card.id,))
+        return self.card_data(self.get_card(card.id))
+
     def note_data(self, note):
         audio = self.audio_name(note)
         return {
             "id": str(note.id),
             "content": {
-                "question": html.unescape(note["Question"]),
-                "answer": html.unescape(note["Answer"]),
+                "question": field_text(self.col, note["Question"]),
+                "answer": field_text(self.col, note["Answer"]),
                 "audio_url": f"/v1/learners/{quote(self.learner, safe='')}/notes/{note.id}/audio"
                 if audio
                 else None,
             },
             "external_id": html.unescape(note["ExternalId"]) or None,
+            "revision": self.note_revision(note),
         }
 
     def phrase(self, card):
@@ -293,6 +355,7 @@ class Profile:
                 "review": native.review_count,
             },
             "engine": ENGINE,
+            "undo": self.undo_target(),
         }
 
     def deck_ids(self, deck_id=None):
@@ -401,18 +464,34 @@ class Profile:
         return missing
 
     def audio_name(self, note):
-        match = re.fullmatch(
-            r"\[sound:(mnemo-[0-9a-f-]+\.(?:mp3|wav|ogg|flac|webm|m4a))\]",
-            note["Audio"],
-        )
-        return match.group(1) if match else None
+        match = re.fullmatch(r"\[sound:([^\[\]\r\n]+)\]", note["Audio"])
+        if not match:
+            return None
+        filename = match.group(1)
+        if (
+            "/" in filename
+            or "\\" in filename
+            or "\0" in filename
+            or Path(filename).name != filename
+        ):
+            return None
+        if Path(filename).suffix.lower() not in {
+            ".mp3",
+            ".wav",
+            ".ogg",
+            ".flac",
+            ".webm",
+            ".m4a",
+        }:
+            return None
+        return filename
 
     def audio(self, note_id):
         filename = self.audio_name(self.get_note(note_id))
         if not filename:
             raise Error(404, "not_found", "Audio not found")
         path = Path(self.col.media.dir()) / filename
-        if not path.is_file():
+        if not path.is_file() or path.is_symlink():
             raise Error(404, "not_found", "Audio file not found")
         types = {
             "mp3": "audio/mpeg",
@@ -424,14 +503,14 @@ class Profile:
         }
         return {
             "data": base64.b64encode(path.read_bytes()).decode(),
-            "content_type": types[path.suffix[1:]],
+            "content_type": types[path.suffix[1:].lower()],
         }
 
     def audio_context(self, note_id):
         note = self.get_note(note_id)
         card = self.get_card(note.card_ids()[0])
         return {
-            "question": html.unescape(note["Question"]),
+            "question": field_text(self.col, note["Question"]),
             "expected_audio": note["Audio"],
             "deck_id": str(card.did),
         }
@@ -439,7 +518,7 @@ class Profile:
     def replace_audio(self, note_id, question, expected_audio, audio):
         note = self.get_note(note_id)
         if (
-            html.unescape(note["Question"]) != question
+            field_text(self.col, note["Question"]) != question
             or note["Audio"] != expected_audio
         ):
             raise Error(
@@ -522,7 +601,80 @@ class Profile:
             "card": self.card_data(card),
         }
 
+    def undo_target(self):
+        target = self.latest_review
+        if target and self.col.undo_status().last_step == target["step"]:
+            return {"review_id": target["review_id"], "card_id": str(target["card_id"])}
+        return None
+
+    def finish_undo(self, row):
+        result = {
+            "review_id": row["review_id"],
+            "card": self.card_data(self.get_card(row["card_id"])),
+            "engine": ENGINE,
+        }
+        self.meta.execute("BEGIN IMMEDIATE")
+        with self.meta:
+            self.meta.execute(
+                "UPDATE requests SET invalidated=1 WHERE key=?", (row["review_key"],)
+            )
+            self.meta.execute("DELETE FROM previews")
+            self.meta.execute(
+                "UPDATE undo_intents SET response=? WHERE key=?",
+                (json.dumps(result), row["key"]),
+            )
+        self.latest_review = None
+        return result
+
+    def recover_undo(self):
+        for row in self.meta.execute(
+            "SELECT * FROM undo_intents WHERE response IS NULL"
+        ).fetchall():
+            card = self.get_card(row["card_id"])
+            logged = self.col.db.scalar(
+                "SELECT count(*) FROM revlog WHERE id=?", int(row["review_id"])
+            )
+            if card.reps == row["version"] - 1 and not logged:
+                self.finish_undo(row)
+            elif card.reps == row["version"] and logged:
+                self.meta.execute("DELETE FROM undo_intents WHERE key=?", (row["key"],))
+            else:
+                raise Error(
+                    409, "recovery_conflict", "Undo recovery requires inspection"
+                )
+
+    def undo_review(self, review_id, key):
+        key = valid_text(key, "Idempotency-Key")
+        review_id = str(native_id(review_id))
+        existing = self.meta.execute(
+            "SELECT * FROM undo_intents WHERE key=?", (key,)
+        ).fetchone()
+        if existing:
+            if existing["review_id"] != review_id:
+                raise Error(
+                    409, "conflict", "Idempotency key was used for another undo"
+                )
+            return json.loads(existing["response"])
+        target = self.undo_target()
+        if not target or target["review_id"] != review_id:
+            raise Error(
+                409,
+                "undo_unavailable",
+                "Only the latest review in this open collection can be undone",
+            )
+        latest = self.latest_review
+        self.meta.execute(
+            "INSERT INTO undo_intents VALUES (?,?,?,?,?,NULL)",
+            (key, latest["key"], review_id, latest["card_id"], latest["version"]),
+        )
+        self.col.undo()
+        row = self.meta.execute(
+            "SELECT * FROM undo_intents WHERE key=?", (key,)
+        ).fetchone()
+        return self.finish_undo(row)
+
     def recover_pending(self):
+        self.recover_undo()
         for row in self.meta.execute(
             "SELECT * FROM requests WHERE response IS NULL"
         ).fetchall():
@@ -555,6 +707,12 @@ class Profile:
             "SELECT * FROM requests WHERE key=?", (key,)
         ).fetchone()
         if existing:
+            if existing["invalidated"]:
+                raise Error(
+                    409,
+                    "review_undone",
+                    "This review was undone; request a new preview",
+                )
             if existing["fingerprint"] != fingerprint:
                 raise Error(
                     409, "conflict", "Idempotency key was used for a different request"
@@ -592,7 +750,7 @@ class Profile:
             # Commit intent BEFORE calling Anki. On restart, inspect the native
             # revlog to recover a committed answer instead of applying it twice.
             self.meta.execute(
-                "INSERT INTO requests VALUES (?,?,?,?,?,?,?,NULL)",
+                "INSERT INTO requests (key,fingerprint,card_id,version,previous_log,rating,interval_seconds,response) VALUES (?,?,?,?,?,?,?,NULL)",
                 (key, fingerprint, card.id, card.reps, previous_log, rating, seconds),
             )
         card.timer_started = token["created"]
@@ -602,6 +760,13 @@ class Profile:
         self.col.sched.answer_card(answer)
         row = self.meta.execute("SELECT * FROM requests WHERE key=?", (key,)).fetchone()
         result = self.review_result(row)
+        self.latest_review = {
+            "step": self.col.undo_status().last_step,
+            "key": key,
+            "review_id": result["review_id"],
+            "card_id": card.id,
+            "version": result["version"],
+        }
         self.meta.execute(
             "UPDATE requests SET response=? WHERE key=?", (json.dumps(result), key)
         )
@@ -635,6 +800,14 @@ class Profile:
 
     def dispatch(self, operation, args):
         self.recover_pending()
+        if operation == "undo_review":
+            return self.undo_review(**args)
+        if operation == "edit_note":
+            return self.edit_note(**args)
+        if operation == "delete_note":
+            return self.delete_note(**args)
+        if operation == "suspend_card":
+            return self.suspend_card(**args)
         if operation == "speech_settings":
             return self.set_speech_settings(**args)
         if operation == "prepare_phrase":
@@ -718,7 +891,7 @@ class Profile:
 
 
 class Backend:
-    def __init__(self, root):
+    def __init__(self, root, backup_dir=None):
         self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.profiles = {}
@@ -733,16 +906,20 @@ class Backend:
                 "This data directory is already open in another Mnemo process",
             ) from None
         self.closed = False
+        self.backups = Backups(self.root, backup_dir or self.root / "backups")
 
     def close(self):
         if self.closed:
             return
-        for profile in self.profiles.values():
-            profile.close()
-        self.profiles.clear()
+        self.close_profiles()
         fcntl.flock(self.lock, fcntl.LOCK_UN)
         self.lock.close()
         self.closed = True
+
+    def close_profiles(self):
+        for profile in self.profiles.values():
+            profile.close()
+        self.profiles.clear()
 
     def call(self, operation, learner, args):
         if operation == "shutdown":
@@ -752,19 +929,42 @@ class Backend:
             raise Error(503, "backend_closed", "Backend has closed")
         if operation == "health":
             return {"status": "ready", "engine": ENGINE, "anki_version": VERSION}
+        if operation == "backup_create":
+            return self.backups.create(self.close_profiles)
+        if operation == "backup_due":
+            return self.backups.due(self.close_profiles)
+        if operation == "backup_list":
+            return self.backups.list()
+        if operation == "backup_file":
+            path = self.backups.path(args["id"])
+            return {"path": str(path), "filename": path.name}
+        if operation == "backup_restore":
+            return self.backups.restore(args["id"], self.close_profiles)
         learner = valid_text(learner, "learner_id")
+        if operation == "export_collection":
+            return export_collection(self, learner)
+        if operation == "import_collection":
+            return import_collection(self, learner, args["path"])
+        if operation == "delete_note":
+            self.profile(learner).checked_note(
+                args["note_id"], args["expected_revision"]
+            )
+            self.backups.create(self.close_profiles, "before_delete")
+        return self.profile(learner).dispatch(operation, args)
+
+    def profile(self, learner):
         if learner not in self.profiles:
             if len(self.profiles) >= 8:
                 oldest = next(iter(self.profiles))
                 self.profiles.pop(oldest).close()
             self.profiles[learner] = Profile(self.root, learner)
-        return self.profiles[learner].dispatch(operation, args)
+        return self.profiles[learner]
 
 
 def main():
     if hasattr(time, "tzset"):
         time.tzset()
-    backend = Backend(os.environ["MNEMO_DATA_DIR"])
+    backend = Backend(os.environ["MNEMO_DATA_DIR"], os.environ.get("MNEMO_BACKUP_DIR"))
     try:
         for line in sys.stdin:
             request_id = None
