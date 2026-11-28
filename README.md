@@ -158,6 +158,43 @@ O mise fornece a chave do `.env` ao comando; apenas `MNEMO_API_KEY` é repassada
 Os caminhos dentro da imagem são `/app/backend`, `/app/.venv/bin/python` e `/data`.
 Não monte o diretório de dados em dois processos simultâneos.
 
+### Publicação no GHCR com Make
+
+O fluxo segue o `media-pulse`. A imagem padrão é
+`ghcr.io/vitormarcal/mnemo`, usando o alvo final `runtime` do Dockerfile.
+Autentique o Docker no GHCR com uma credencial com permissão de publicação:
+
+```sh
+docker login ghcr.io
+
+# Teste: publica somente a tag informada, sem alterar latest.
+make dev VERSION=0.2.0-beta.1
+
+# Release: publica a versão e também latest.
+make release VERSION=0.2.0
+```
+
+`make release` rejeita `dev`, `latest` e versões de pré-release
+`alpha`, `beta`, `rc` ou `snapshot`. Validação, build e push são sequenciais,
+inclusive com `make -j`; falhas interrompem os próximos passos.
+
+Também é possível compilar e publicar separadamente:
+
+```sh
+make build VERSION=0.2.0
+make push VERSION=0.2.0
+
+# Tags adicionais para os comandos individuais:
+make build VERSION=0.2.0 EXTRA_TAGS="latest"
+make push VERSION=0.2.0 EXTRA_TAGS="latest"
+```
+
+`VERSION` usa `dev` por padrão. As variáveis `IMAGE_NAME`, `DOCKERFILE` e
+`CONTEXT` permitem alterar o destino e os caminhos. `make help` lista os comandos.
+A publicação envia a imagem da plataforma local; não cria uma imagem multiplataforma.
+Para executar a imagem publicada, use `ghcr.io/vitormarcal/mnemo:0.2.0` no lugar
+de `mnemo:local` no comando de execução acima, com a mesma chave e volumes.
+
 ## Dados
 
 Cada perfil tem uma coleção independente, fora da pasta do Anki Desktop:
