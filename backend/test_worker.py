@@ -1,4 +1,5 @@
 import base64
+import html
 import json
 import tempfile
 import unittest
@@ -92,7 +93,7 @@ class AnkiBackendTests(unittest.TestCase):
         deck = self.call("create_deck", name="Outro baralho")
         profile = self.backend.profiles["pessoal"]
         before = set(Path(profile.col.media.dir()).iterdir())
-        for question in ("hello world!", "  HELLO\nworld!  ", "Hello\u00a0world!"):
+        for question in ("Hello   world!", "  Hello   world!  "):
             with self.assertRaises(Error) as duplicate:
                 self.phrase(
                     question,
@@ -109,7 +110,7 @@ class AnkiBackendTests(unittest.TestCase):
         self.phrase("Hello world?")
         self.phrase("Olá mundo!")
         with self.assertRaises(Error):
-            self.phrase("OLA\u0301 MUNDO!")
+            self.phrase("Olá mundo!")
         other = self.backend.call(
             "create_phrase",
             "outro",
@@ -121,7 +122,7 @@ class AnkiBackendTests(unittest.TestCase):
         self.assertFalse(self.call("check_phrase", question="Hello world!")["exists"])
         self.assertEqual(self.call("dashboard")["phrases"], 0)
         phrase = self.phrase()
-        found = self.call("check_phrase", question="  HELLO\nworld!  ")
+        found = self.call("check_phrase", question="  Hello world!  ")
         self.assertTrue(found["exists"])
         self.assertEqual(found["note_id"], phrase["note"]["id"])
         self.assertEqual(found["card_id"], phrase["card"]["id"])
@@ -129,6 +130,58 @@ class AnkiBackendTests(unittest.TestCase):
         self.assertFalse(self.call("check_phrase", question="Hello world?")["exists"])
         self.assertFalse(self.call("check_phrase", question="")["exists"])
         self.assertEqual(self.call("dashboard")["phrases"], 1)
+
+    def test_duplicate_checks_match_native_rules_and_live_collection(self):
+        from anki.notes import NoteFieldsCheckResult
+
+        self.phrase("Hello   world!")
+        self.phrase("Olá mundo!")
+        profile = self.backend.profiles["pessoal"]
+        for question in (
+            "Hello   world!",
+            "hello   world!",
+            "Hello world!",
+            "Hello\nworld!",
+            "Hello\u00a0world!",
+            "Olá mundo!",
+            "Ola\u0301 mundo!",
+            'Quotes " and : (deck:*)',
+            "<b>Hello</b>",
+            "A & B",
+        ):
+            with self.subTest(question=question):
+                probe = profile.col.new_note(profile.model)
+                probe["Question"] = html.escape(question)
+                expected = probe.fields_check() == NoteFieldsCheckResult.DUPLICATE
+                self.assertEqual(
+                    self.call("check_phrase", question=question)["exists"], expected
+                )
+                if expected:
+                    with self.assertRaises(Error):
+                        self.phrase(question)
+                else:
+                    created = self.phrase(question)
+                    self.assertTrue(
+                        self.call("check_phrase", question=question)["exists"]
+                    )
+                    # Editing the same note must exclude itself, even when only
+                    # the answer changes, and must preserve its native history.
+                    edited = self.call(
+                        "edit_note",
+                        note_id=created["note"]["id"],
+                        question=question,
+                        answer="Updated",
+                        expected_revision=created["note"]["revision"],
+                    )
+                    self.assertEqual(edited["id"], created["note"]["id"])
+        # A direct native edit must be visible without reloading derived indexes.
+        note = profile.col.new_note(profile.model)
+        note["Question"] = "<b>Native HTML</b>"
+        note["Answer"] = "Answer"
+        profile.col.add_note(note, profile.default_deck)
+        found = self.call("check_phrase", question="Native HTML")
+        self.assertTrue(found["exists"])
+        self.assertEqual(found["note_id"], str(note.id))
 
     def test_queue_counts_are_not_limited_by_the_returned_batch(self):
         for index in range(120):
@@ -273,7 +326,7 @@ class AnkiBackendTests(unittest.TestCase):
     def test_derived_indexes_follow_creation_moves_and_native_changes_on_reopen(self):
         self.assertFalse(self.call("check_phrase", question="Hello world!")["exists"])
         first = self.phrase()
-        self.assertTrue(self.call("check_phrase", question="HELLO WORLD!")["exists"])
+        self.assertTrue(self.call("check_phrase", question="Hello world!")["exists"])
         deck = self.call("create_deck", name="Outro")
         self.assertEqual(self.call("dashboard", deck_id=deck["id"])["unique_words"], 0)
         self.call("move_card", card_id=first["card"]["id"], deck_id=deck["id"])

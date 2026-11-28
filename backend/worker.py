@@ -26,6 +26,7 @@ from urllib.parse import quote
 
 from anki.collection import Collection
 from anki.errors import NotFoundError
+from anki.notes import NoteFieldsCheckResult
 from anki.scheduler.v3 import SchedulingStates
 
 if __package__:
@@ -289,12 +290,13 @@ class Profile:
         note = self.checked_note(note_id, expected_revision)
         question = valid_text(question, "question", 2000, multiline=True)
         answer = valid_text(answer, "answer", 2000, multiline=True)
-        duplicate = self.library.find(question)
-        if duplicate is not None and duplicate != note.id:
+        previous_question = note["Question"]
+        note["Question"] = html.escape(question)
+        if note.fields_check() == NoteFieldsCheckResult.DUPLICATE:
             raise Error(
                 409, "duplicate_phrase", "Phrase already exists in this profile"
             )
-        if question != field_text(self.col, note["Question"]):
+        if question != field_text(self.col, previous_question):
             note["Audio"] = ""
         note["Question"], note["Answer"] = html.escape(question), html.escape(answer)
         self.col.update_note(note)
@@ -449,7 +451,8 @@ class Profile:
         if isinstance(question, str) and not question.strip():
             return missing
         question = valid_text(question, "question", 2000, multiline=True)
-        note_id = self.library.find(question)
+        exists, note_id = self.library.check(question)
+        missing["exists"] = exists
         if note_id is not None:
             note = self.col.get_note(note_id)
             card = self.get_card(note.card_ids()[0])

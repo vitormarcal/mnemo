@@ -80,7 +80,7 @@ test("first-field duplicate warning reacts to typing and ignores a late response
   await add(page);
   await expect(page.locator("#phrase-count")).toHaveText("1");
   await page.locator("#add-button").click();
-  await page.locator("#phrase-question").fill("  HELLO   world! ");
+  await page.locator("#phrase-question").fill(" Hello world! ");
   await expect(page.locator("#phrase-answer")).toHaveValue("");
   await expect(page.locator("#phrase-check")).toHaveText(
     "Essa frase já existe no baralho “Geral”.",

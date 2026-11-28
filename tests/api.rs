@@ -20,7 +20,7 @@ async fn first_field_check_returns_existing_note_without_an_answer_or_mutation()
         &app.router,
         "POST",
         "/v1/learners/alice/phrases/check",
-        json!({"question":" HELLO  world! "}),
+        json!({"question":" Hello world! "}),
         None,
     )
     .await;
@@ -76,7 +76,7 @@ async fn concurrent_duplicate_phrase_creates_only_one_native_note() {
             &app.router,
             "POST",
             "/v1/learners/alice/phrases",
-            json!({"question":" hello WORLD! ","answer":"Outra tradução"}),
+            json!({"question":" Hello  world! ","answer":"Outra tradução"}),
             None
         )
     );

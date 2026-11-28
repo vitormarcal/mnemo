@@ -280,12 +280,17 @@ A interface consulta a duplicidade enquanto você digita o primeiro campo,
 após 350 ms sem alterações, e destaca o campo quando encontra uma frase igual.
 Para fazer a mesma consulta pela API, envie apenas `{"question":"..."}` a
 `phrases/check`: o resultado contém `exists` e, havendo repetição, os IDs da nota,
-do cartão e o nome do baralho. A consulta não cadastra nem reserva uma frase;
+do cartão e o nome do baralho, quando localizados pela busca nativa.
+Esses metadados podem ser nulos (por exemplo, com quebras de linha), sem impedir
+o aviso e o bloqueio de duplicidade. A consulta não cadastra nem reserva uma frase;
 a criação mantém a validação final para proteger requisições concorrentes.
 Frases repetidas no mesmo perfil, inclusive em baralhos diferentes, são
-rejeitadas com HTTP 409 e código `duplicate_phrase`. A comparação desconsidera
-maiúsculas/minúsculas, espaços extras e diferenças de composição Unicode;
-preserva pontuação e acentos. A verificação ocorre antes de gravar nota ou áudio.
+rejeitadas com HTTP 409 e código `duplicate_phrase`.
+A comparação usa `Note.fields_check()` do backend oficial do Anki,
+assim como seu editor, para o primeiro campo do mesmo tipo de nota. Maiúsculas e
+espaços internos diferentes podem formar frases distintas. O Mnemo remove espaços
+nas extremidades antes da consulta e do cadastro. Edição e importação usam o mesmo
+validador nativo. A verificação ocorre antes de gravar nota ou áudio.
 A resposta contém `note` e `card`. Obtenha o preview de um cartão elegível e use
 seu token na resposta:
 

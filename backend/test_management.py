@@ -134,6 +134,22 @@ class ManagementTests(unittest.TestCase):
         self.backend.close_profiles()
         self.assertIsNone(self.call("queue")["undo"])
 
+    def test_native_duplicate_rules_survive_collection_exchange(self):
+        for question in ("hello", "Hello  world", "Hello world", "Hello\nworld"):
+            self.call("create_phrase", question=question, answer="Resposta")
+        exported = self.call("export_collection")
+        imported = self.call("import_collection", path=exported["path"])
+        self.assertEqual(imported["phrases"], 5)
+        self.assertTrue(self.call("check_phrase", question="Hello\nworld")["exists"])
+        # Native APIs allow adding duplicates; package validation must reject them.
+        profile = self.backend.profiles["pessoal"]
+        note = profile.col.new_note(profile.model)
+        note["Question"], note["Answer"] = "Hello", "Duplicate"
+        profile.col.add_note(note, profile.default_deck)
+        exported = self.call("export_collection")
+        with self.assertRaises(Error):
+            self.call("import_collection", path=exported["path"])
+
     def test_native_desktop_roundtrip_preserves_media_history_and_other_profiles(self):
         result = self.answer()
         self.backend.call(

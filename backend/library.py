@@ -2,8 +2,9 @@
 
 import html
 import re
-import unicodedata
 
+from anki.notes import NoteFieldsCheckResult
+from anki.search_pb2 import SearchNode
 from anki.utils import split_fields
 
 
@@ -16,10 +17,6 @@ def field_text(collection, value):
     return html.unescape(value)
 
 
-def phrase_key(value):
-    return " ".join(unicodedata.normalize("NFC", value).split()).casefold()
-
-
 class PhraseLibrary:
     def __init__(self, collection, model):
         self.col = collection
@@ -28,14 +25,12 @@ class PhraseLibrary:
         self.question_field = fields["Question"][0]
         self.external_field = fields["ExternalId"][0]
         self.loaded = False
-        self.questions = {}
         self.external_ids = set()
         self.words = {}
         self.stats = {}
 
     def _index(self, note_id, fields):
         question = field_text(self.col, fields[self.question_field])
-        self.questions.setdefault(phrase_key(question), note_id)
         self.external_ids.add(html.unescape(fields[self.external_field]))
         self.words[note_id] = {
             word.casefold() for word in re.findall(r"\w+(?:['’]\w+)*", question)
@@ -50,9 +45,24 @@ class PhraseLibrary:
             self._index(note_id, split_fields(fields))
         self.loaded = True
 
-    def find(self, question):
-        self._load()
-        return self.questions.get(phrase_key(question))
+    def check(self, question):
+        note = self.col.new_note(self.model)
+        note["Question"] = html.escape(question)
+        if note.fields_check() != NoteFieldsCheckResult.DUPLICATE:
+            return False, None
+        # Use Anki's structured search to retrieve metadata without inventing
+        # another text comparison or interpolating user input into search syntax.
+        query = self.col.build_search_string(
+            SearchNode(
+                dupe=SearchNode.Dupe(
+                    notetype_id=self.model["id"], first_field=note["Question"]
+                )
+            )
+        )
+        # Search may not locate a match containing line breaks or nonbreaking
+        # spaces in this Anki version. Never let optional metadata override the
+        # authoritative native validation result.
+        return True, next(iter(self.col.find_notes(query)), None)
 
     def external_exists(self, external_id):
         self._load()

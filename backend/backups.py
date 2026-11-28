@@ -15,13 +15,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from anki.collection import Collection
+from anki.notes import NoteFieldsCheckResult
 
 if __package__:
     from .errors import Error
-    from .library import field_text, phrase_key
+    from .library import field_text
 else:
     from errors import Error
-    from library import field_text, phrase_key
+    from library import field_text
 
 PROFILE = re.compile(r"[0-9a-f]{64}")
 BACKUP = re.compile(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}\.tar\.gz")
@@ -80,24 +81,22 @@ def validate_profile(folder):
         )
         if unsupported:
             raise ValueError("Unsupported note types")
-        seen, external_ids = set(), set()
+        external_ids = set()
         for note_id in collection.db.list(
             "SELECT id FROM notes WHERE mid=?", model["id"]
         ):
             note = collection.get_note(note_id)
             question = field_text(collection, note["Question"])
             answer = field_text(collection, note["Answer"])
-            key = phrase_key(question)
             external = field_text(collection, note["ExternalId"])
             if (
                 not question.strip()
                 or not answer.strip()
                 or max(len(question), len(answer)) > 2000
-                or key in seen
+                or note.fields_check() == NoteFieldsCheckResult.DUPLICATE
                 or (external and external in external_ids)
             ):
                 raise ValueError("Invalid or duplicate phrases")
-            seen.add(key)
             if external:
                 external_ids.add(external)
         root = collection.decks.by_name("Mnemo")
