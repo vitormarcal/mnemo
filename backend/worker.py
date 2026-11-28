@@ -45,6 +45,7 @@ else:
 VERSION = importlib.metadata.version("anki")
 ENGINE = f"anki/{VERSION};scheduler=fsrs"
 RATINGS = {"again": 0, "hard": 1, "good": 2, "easy": 3}
+TRANSPORT_RETENTION_SECONDS = 7 * 24 * 60 * 60
 MAX_AUDIO = 10 * 1024 * 1024
 ROOT_DECK = "Mnemo"
 
@@ -138,7 +139,26 @@ class Profile:
             key TEXT PRIMARY KEY, review_key TEXT NOT NULL, review_id TEXT NOT NULL,
             card_id INTEGER NOT NULL, version INTEGER NOT NULL, response TEXT
         )""")
+        # Legacy completed records receive a full retry window on migration.
+        for table in ("requests", "undo_intents"):
+            columns = {
+                row[1] for row in self.meta.execute(f"PRAGMA table_info({table})")
+            }
+            if "completed_at" not in columns:
+                self.meta.execute("BEGIN IMMEDIATE")
+                with self.meta:
+                    self.meta.execute(
+                        f"ALTER TABLE {table} ADD COLUMN completed_at REAL"
+                    )
+                    self.meta.execute(
+                        f"UPDATE {table} SET completed_at=? WHERE response IS NOT NULL",
+                        (time.time(),),
+                    )
+            self.meta.execute(
+                f"CREATE INDEX IF NOT EXISTS {table}_completed_at ON {table}(completed_at)"
+            )
         self.latest_review = None
+        self.next_transport_cleanup = 0
         if fresh:
             model = self.col.models.new("Mnemo Phrase")
             for name in ("Question", "Answer", "Audio", "ExternalId"):
@@ -158,6 +178,7 @@ class Profile:
         self.model = self.col.models.by_name("Mnemo Phrase")
         self.library = PhraseLibrary(self.col, self.model)
         self.recover_pending()
+        self.cleanup_transport()
 
     def close(self):
         self.col.close()
@@ -623,8 +644,8 @@ class Profile:
             )
             self.meta.execute("DELETE FROM previews")
             self.meta.execute(
-                "UPDATE undo_intents SET response=? WHERE key=?",
-                (json.dumps(result), row["key"]),
+                "UPDATE undo_intents SET response=?,completed_at=? WHERE key=?",
+                (json.dumps(result), time.time(), row["key"]),
             )
         self.latest_review = None
         return result
@@ -667,7 +688,7 @@ class Profile:
             )
         latest = self.latest_review
         self.meta.execute(
-            "INSERT INTO undo_intents VALUES (?,?,?,?,?,NULL)",
+            "INSERT INTO undo_intents (key,review_key,review_id,card_id,version,response) VALUES (?,?,?,?,?,NULL)",
             (key, latest["key"], review_id, latest["card_id"], latest["version"]),
         )
         self.col.undo()
@@ -689,9 +710,32 @@ class Profile:
                 continue
             result = self.review_result(row)
             self.meta.execute(
-                "UPDATE requests SET response=? WHERE key=?",
-                (json.dumps(result), row["key"]),
+                "UPDATE requests SET response=?,completed_at=? WHERE key=?",
+                (json.dumps(result), time.time(), row["key"]),
             )
+
+    def cleanup_transport(self):
+        now = time.time()
+        if now < self.next_transport_cleanup:
+            return
+        cutoff = now - TRANSPORT_RETENTION_SECONDS
+        protected_key = self.latest_review["key"] if self.undo_target() else None
+        self.meta.execute("BEGIN IMMEDIATE")
+        with self.meta:
+            self.meta.execute("DELETE FROM previews WHERE created<?", (now - 900,))
+            self.meta.execute(
+                "DELETE FROM undo_intents WHERE response IS NOT NULL AND completed_at<?",
+                (cutoff,),
+            )
+            self.meta.execute(
+                """DELETE FROM requests
+                   WHERE response IS NOT NULL AND completed_at<?
+                   AND (? IS NULL OR key!=?)
+                   AND NOT EXISTS (SELECT 1 FROM undo_intents
+                                   WHERE review_key=requests.key AND response IS NULL)""",
+                (cutoff, protected_key, protected_key),
+            )
+        self.next_transport_cleanup = now + 3600
 
     def review(self, card_id, rating, expected_version, review_token, key):
         card_id = native_id(card_id)
@@ -771,7 +815,8 @@ class Profile:
             "version": result["version"],
         }
         self.meta.execute(
-            "UPDATE requests SET response=? WHERE key=?", (json.dumps(result), key)
+            "UPDATE requests SET response=?,completed_at=? WHERE key=?",
+            (json.dumps(result), time.time(), key),
         )
         self.meta.execute("DELETE FROM previews WHERE card_id=?", (card.id,))
         return result
@@ -803,6 +848,7 @@ class Profile:
 
     def dispatch(self, operation, args):
         self.recover_pending()
+        self.cleanup_transport()
         if operation == "undo_review":
             return self.undo_review(**args)
         if operation == "edit_note":

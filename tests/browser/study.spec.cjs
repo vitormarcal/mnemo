@@ -50,6 +50,45 @@ async function answer(page, rating) {
   ).toBeVisible();
 }
 
+test("review automatically plays each card and supports replay", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.audioPlays = [];
+    window.audioPauses = 0;
+    HTMLMediaElement.prototype.play = function () {
+      window.audioPlays.push(this.src);
+      return Promise.resolve();
+    };
+    HTMLMediaElement.prototype.pause = function () {
+      window.audioPauses++;
+    };
+  });
+  await open(page);
+  await add(page, "First audio");
+  await add(page, "Second audio");
+  await page.locator("#start-button").click();
+  await expect
+    .poll(() => page.evaluate(() => window.audioPlays.length))
+    .toBe(1);
+  await page.locator("#audio-button").click();
+  await expect
+    .poll(() => page.evaluate(() => window.audioPlays.length))
+    .toBe(2);
+  await answer(page, "easy");
+  await expect
+    .poll(() => page.evaluate(() => window.audioPlays.length))
+    .toBe(3);
+  const sources = await page.evaluate(() => window.audioPlays);
+  expect(sources[0]).toBe(sources[1]);
+  expect(sources[2]).not.toBe(sources[0]);
+  await page.locator("#reveal-button").click();
+  expect(await page.evaluate(() => window.audioPlays.length)).toBe(3);
+  const pauses = await page.evaluate(() => window.audioPauses);
+  await page.locator("#back-button").click();
+  expect(await page.evaluate(() => window.audioPauses)).toBeGreaterThan(pauses);
+});
+
 test("native counts exceed the returned batch and remain correct after answering", async ({
   page,
 }) => {
@@ -229,9 +268,8 @@ test("native audio, deck persistence and mobile layout", async ({ page }) => {
     buffer: audio,
   });
   await expect(page.locator(".phrase-question img")).toHaveCount(0);
-  await page.locator("#start-button").click();
   const downloaded = page.waitForResponse((r) => r.url().endsWith("/audio"));
-  await page.locator("#audio-button").click();
+  await page.locator("#start-button").click();
   const response = await downloaded;
   expect(response.headers()["content-type"]).toBe("audio/wav");
   expect(await response.body()).toEqual(audio);

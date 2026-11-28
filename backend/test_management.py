@@ -1,5 +1,6 @@
 import base64
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -42,6 +43,90 @@ class ManagementTests(unittest.TestCase):
             key="answer",
         )
         return self.call("review", **self.review_args)
+
+    def test_transport_retention_preserves_recent_retries_and_pending_operations(self):
+        result = self.answer()
+        self.call("undo_review", review_id=result["review_id"], key="undo")
+        profile = self.backend.profiles["pessoal"]
+        # Cleaning must preserve a completed retry within the seven-day window.
+        profile.next_transport_cleanup = 0
+        profile.cleanup_transport()
+        self.assertEqual(
+            self.call("undo_review", review_id=result["review_id"], key="undo")[
+                "review_id"
+            ],
+            result["review_id"],
+        )
+        for table in ("requests", "undo_intents"):
+            self.assertIsNotNone(
+                profile.meta.execute(f"SELECT completed_at FROM {table}").fetchone()[0]
+            )
+        old = time.time() - 8 * 86400
+        profile.meta.execute("UPDATE requests SET completed_at=?", (old,))
+        profile.meta.execute("UPDATE undo_intents SET completed_at=?", (old,))
+        # Pending recovery records remain protected even with an old timestamp.
+        profile.meta.execute(
+            """INSERT INTO requests SELECT 'pending',fingerprint,card_id,version,
+               previous_log,rating,interval_seconds,NULL,invalidated,completed_at
+               FROM requests WHERE key='answer'"""
+        )
+        profile.meta.execute(
+            """INSERT INTO undo_intents SELECT 'pending-undo','answer',review_id,
+               card_id,version,NULL,completed_at FROM undo_intents WHERE key='undo'"""
+        )
+        profile.next_transport_cleanup = 0
+        profile.cleanup_transport()
+        self.assertIsNone(
+            profile.meta.execute(
+                "SELECT key FROM undo_intents WHERE key='undo'"
+            ).fetchone()
+        )
+        self.assertIsNotNone(
+            profile.meta.execute(
+                "SELECT key FROM requests WHERE key='pending'"
+            ).fetchone()
+        )
+        self.assertIsNotNone(
+            profile.meta.execute(
+                "SELECT key FROM undo_intents WHERE key='pending-undo'"
+            ).fetchone()
+        )
+        self.assertIsNotNone(
+            profile.meta.execute(
+                "SELECT key FROM requests WHERE key='answer'"
+            ).fetchone()
+        )
+        # Once the undo dependency completes, the old review record can expire.
+        profile.meta.execute("DELETE FROM undo_intents WHERE key='pending-undo'")
+        profile.next_transport_cleanup = 0
+        profile.cleanup_transport()
+        self.assertIsNone(
+            profile.meta.execute(
+                "SELECT key FROM requests WHERE key='answer'"
+            ).fetchone()
+        )
+
+    def test_old_active_undo_is_preserved_then_expired_on_reopen(self):
+        result = self.answer()
+        profile = self.backend.profiles["pessoal"]
+        profile.meta.execute(
+            "UPDATE requests SET completed_at=?", (time.time() - 8 * 86400,)
+        )
+        profile.next_transport_cleanup = 0
+        profile.cleanup_transport()
+        self.assertEqual(self.call("review", **self.review_args), result)
+        self.assertEqual(self.call("queue")["undo"]["review_id"], result["review_id"])
+        self.backend.close_profiles()
+        # Closing the collection ends native undo. Startup may now prune the
+        # expired retry response; the original review must remain in Anki.
+        self.assertEqual(len(self.call("history", card_id=self.card)["items"]), 1)
+        profile = self.backend.profiles["pessoal"]
+        self.assertEqual(
+            profile.meta.execute("SELECT count(*) FROM requests").fetchone()[0], 0
+        )
+        with self.assertRaises(Error):
+            self.call("review", **self.review_args)
+        self.assertEqual(len(self.call("history", card_id=self.card)["items"]), 1)
 
     def test_edit_conflict_duplicates_audio_and_suspend(self):
         self.answer()

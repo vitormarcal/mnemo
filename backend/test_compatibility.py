@@ -69,7 +69,7 @@ class CompatibilityTests(unittest.TestCase):
                 db = sqlite3.connect(path)
                 try:
                     db.executescript(
-                        "ALTER TABLE requests DROP COLUMN invalidated; DROP TABLE undo_intents;"
+                        "DROP INDEX requests_completed_at; ALTER TABLE requests DROP COLUMN invalidated; ALTER TABLE requests DROP COLUMN completed_at; DROP TABLE undo_intents;"
                     )
                 finally:
                     db.close()

@@ -611,6 +611,7 @@ async function loadCard() {
   renderPrompt();
   renderRatings();
   $("reveal-button").focus();
+  void speak();
   try {
     const id = state.queue[0].card.id;
     const preview = await request(`/cards/${id}/preview${deckFilter()}`, {

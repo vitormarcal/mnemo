@@ -315,6 +315,15 @@ O token expira em 15 minutos e pertence ao cartão e versão
 de origem. Reenvie exatamente o mesmo corpo e chave se uma resposta se perder:
 a resposta original é devolvida sem contar outra revisão. Chaves são únicas por
 aluno. Reutilização indevida, versão antiga ou token inválido retornam 409.
+Os registros de avaliações e operações de desfazer concluídas são mantidos por
+sete dias a partir da conclusão. A limpeza ocorre ao abrir o perfil e, durante
+seu uso, no máximo uma vez por hora. Operações pendentes de recuperação e a
+avaliação ainda disponível para desfazer são preservadas. Após a retenção, a
+resposta original de uma requisição antiga deixa de estar disponível; use uma
+nova chave e um novo preview para uma nova avaliação. Essa limpeza não remove o
+histórico de estudos do Anki nem as preferências de voz. Na atualização de bases
+antigas, os registros concluídos recebem sete dias de retenção desde a migração.
+
 
 A intenção é persistida antes de chamar `answer_card()`. Se o worker reiniciar
 após o commit do Anki e antes de salvar a resposta, recupera o resultado pelo
@@ -392,6 +401,12 @@ API. Não há merge entre coleções, `.apkg`, sincronização automática ou An
 A interoperabilidade é testada pela biblioteca oficial; não depende da GUI instalada.
 
 ### Áudio
+
+Ao mostrar cada cartão na revisão, a interface reproduz automaticamente seu áudio
+salvo ou usa a voz do navegador quando disponível. O botão de áudio e o atalho
+`R` permitem ouvir novamente. Ao trocar de cartão ou sair da revisão, a reprodução
+anterior é interrompida. Se o navegador bloquear a reprodução automática, use o
+botão de áudio para iniciá-la.
 
 O multipart aceita `question`, `answer`, `deck_id`, `external_id` e `audio`.
 Áudio e baralho são opcionais. O limite é 10 MiB, em MP3, WAV, OGG, FLAC, WebM
