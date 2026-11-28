@@ -90,6 +90,21 @@ futuras atualizações do pacote Anki; ela não deve ser regenerada para esconde
 incompatibilidades. Antes de atualizar dependências, crie um backup e execute os
 checks e testes. Ainda não há uma matriz de versões diferentes do Anki.
 
+## Instalar como aplicativo (PWA)
+
+O Mnemo pode ser instalado pelo menu do navegador e abre em uma janela própria.
+Na produção, acesse **https://srs.marcal.dev**; no ambiente de teste, use
+`http://127.0.0.1:3000`. A instalação requer HTTPS ou localhost.
+No Chrome/Edge, use a opção **Instalar aplicativo** do navegador; no iPhone/iPad,
+use **Compartilhar → Adicionar à Tela de Início** no Safari.
+
+As revisões, frases e áudios continuam dependendo do servidor. Sem conexão, o
+aplicativo mostra uma tela para tentar novamente. O service worker guarda somente
+essa página e seus recursos visuais; não armazena respostas da API, coleções,
+áudios ou avaliações e não envia avaliações em segundo plano. Atualizações são
+consultadas pela rede, e um novo service worker assume após fechar as janelas
+que ainda usam a versão anterior. Os ícones derivam do favicon existente.
+
 ## Docker
 
 O `Dockerfile` tem dois alvos: `runtime` (padrão, binário release sem compiladores)

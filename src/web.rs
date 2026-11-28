@@ -61,6 +61,78 @@ pub fn routes(state: AppState) -> Router<AppState> {
                 )
             }),
         )
+        .route(
+            "/manifest.webmanifest",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "application/manifest+json")],
+                    include_str!("../web/manifest.webmanifest"),
+                )
+            }),
+        )
+        .route(
+            "/sw.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    include_str!("../web/sw.js"),
+                )
+            }),
+        )
+        .route(
+            "/assets/pwa.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    include_str!("../web/pwa.js"),
+                )
+            }),
+        )
+        .route(
+            "/offline.html",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+                    include_str!("../web/offline.html"),
+                )
+            }),
+        )
+        .route(
+            "/icons/icon-192.png",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "image/png")],
+                    include_bytes!("../web/icons/icon-192.png").as_slice(),
+                )
+            }),
+        )
+        .route(
+            "/icons/icon-512.png",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "image/png")],
+                    include_bytes!("../web/icons/icon-512.png").as_slice(),
+                )
+            }),
+        )
+        .route(
+            "/icons/maskable-512.png",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "image/png")],
+                    include_bytes!("../web/icons/maskable-512.png").as_slice(),
+                )
+            }),
+        )
+        .route(
+            "/icons/apple-touch-icon.png",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "image/png")],
+                    include_bytes!("../web/icons/apple-touch-icon.png").as_slice(),
+                )
+            }),
+        )
         .nest("/web-api", data)
         .layer(middleware::from_fn(browser_headers))
 }
@@ -69,7 +141,7 @@ async fn browser_headers(request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    headers.insert(header::CONTENT_SECURITY_POLICY,HeaderValue::from_static("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"));
+    headers.insert(header::CONTENT_SECURITY_POLICY,HeaderValue::from_static("default-src 'self'; script-src 'self'; worker-src 'self'; manifest-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"));
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
