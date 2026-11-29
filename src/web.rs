@@ -17,6 +17,10 @@ pub fn routes(state: AppState) -> Router<AppState> {
             get(|| async { Html(include_str!("../web/index.html")) }),
         )
         .route(
+            "/frases",
+            get(|| async { Html(include_str!("../web/index.html")) }),
+        )
+        .route(
             "/assets/app.css",
             get(|| async {
                 (

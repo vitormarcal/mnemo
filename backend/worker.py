@@ -31,12 +31,14 @@ from anki.scheduler.v3 import SchedulingStates
 
 if __package__:
     from .backups import Backups
+    from .content import read_answer, write_answer
     from .errors import Error
     from .library import PhraseLibrary, field_text
     from .scheduler import configure_anki
     from .transfers import export_collection, import_collection
 else:
     from backups import Backups
+    from content import read_answer, write_answer
     from errors import Error
     from library import PhraseLibrary, field_text
     from scheduler import configure_anki
@@ -58,6 +60,18 @@ def valid_text(value, label, maximum=200, multiline=False):
         or any(ord(c) < 32 and not (multiline and c in "\n\r\t") for c in value)
     ):
         raise Error(422, "validation_error", f"Invalid {label}")
+    return value.strip()
+
+
+def valid_explanation(value):
+    if value is None or value == "":
+        return ""
+    if (
+        not isinstance(value, str)
+        or len(value) > 2000
+        or any(ord(c) < 32 and c not in "\n\r\t" for c in value)
+    ):
+        raise Error(422, "validation_error", "Invalid explanation")
     return value.strip()
 
 
@@ -344,10 +358,15 @@ class Profile:
             raise Error(409, "note_changed", "Phrase changed; reload before editing")
         return note
 
-    def edit_note(self, note_id, question, answer, expected_revision):
+    def edit_note(self, note_id, question, answer, expected_revision, explanation=None):
         note = self.checked_note(note_id, expected_revision)
         question = valid_text(question, "question", 2000, multiline=True)
         answer = valid_text(answer, "answer", 2000, multiline=True)
+        explanation = (
+            valid_explanation(explanation)
+            if explanation is not None
+            else read_answer(self.col, note["Answer"])[1]
+        )
         previous_question = note["Question"]
         note["Question"] = html.escape(question)
         if note.fields_check() == NoteFieldsCheckResult.DUPLICATE:
@@ -356,7 +375,10 @@ class Profile:
             )
         if question != field_text(self.col, previous_question):
             note["Audio"] = ""
-        note["Question"], note["Answer"] = html.escape(question), html.escape(answer)
+        note["Question"], note["Answer"] = (
+            html.escape(question),
+            write_answer(answer, explanation),
+        )
         self.col.update_note(note)
         self.library = PhraseLibrary(self.col, self.model)
         for cid in note.card_ids():
@@ -385,11 +407,13 @@ class Profile:
 
     def note_data(self, note):
         audio = self.audio_name(note)
+        answer, explanation = read_answer(self.col, note["Answer"])
         return {
             "id": str(note.id),
             "content": {
                 "question": field_text(self.col, note["Question"]),
-                "answer": field_text(self.col, note["Answer"]),
+                "answer": answer,
+                "explanation": explanation,
                 "audio_url": f"/v1/learners/{quote(self.learner, safe='')}/notes/{note.id}/audio"
                 if audio
                 else None,
@@ -450,9 +474,12 @@ class Profile:
             "engine": self.engine,
         }
 
-    def prepare_phrase(self, question, answer, deck_id=None, external_id=None):
+    def prepare_phrase(
+        self, question, answer, deck_id=None, external_id=None, explanation=None
+    ):
         question = valid_text(question, "question", 2000, multiline=True)
         answer = valid_text(answer, "answer", 2000, multiline=True)
+        explanation = valid_explanation(explanation)
         if self.check_phrase(question)["exists"]:
             # Check all decks before writing either a note or a media file.
             raise Error(
@@ -468,14 +495,23 @@ class Profile:
         return {
             "question": question,
             "answer": answer,
+            "explanation": explanation,
             "deck_id": str(did),
             "external_id": external_id,
         }
 
     def create_phrase(
-        self, question, answer, deck_id=None, audio=None, external_id=None
+        self,
+        question,
+        answer,
+        deck_id=None,
+        audio=None,
+        external_id=None,
+        explanation=None,
     ):
-        prepared = self.prepare_phrase(question, answer, deck_id, external_id)
+        prepared = self.prepare_phrase(
+            question, answer, deck_id, external_id, explanation
+        )
         question, answer, external_id = (
             prepared["question"],
             prepared["answer"],
@@ -492,7 +528,7 @@ class Profile:
             note = self.col.new_note(self.model)
             note["Question"], note["Answer"] = (
                 html.escape(question),
-                html.escape(answer),
+                write_answer(answer, prepared["explanation"]),
             )
             note["ExternalId"] = html.escape(external_id or "")
             note["Audio"] = f"[sound:{filename}]" if filename else ""

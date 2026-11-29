@@ -92,6 +92,35 @@ futuras atualizações do pacote Anki; ela não deve ser regenerada para esconde
 incompatibilidades. Antes de atualizar dependências, crie um backup e execute os
 checks e testes. Ainda não há uma matriz de versões diferentes do Anki.
 
+## Interface e explicações
+
+A home é dedicada à revisão. A biblioteca e suas ações ficam em **Frases**
+(`/frases`), acessível pela navegação principal. A revisão mantém áudio, frase,
+tradução e avaliações, sem instruções ou atalhos escritos na tela; os atalhos
+continuam funcionando.
+
+O cadastro e a edição oferecem **Explicação (opcional)**, com até 2.000 caracteres.
+Ao revelar a resposta, ela aparece em um bloco separado abaixo da tradução.
+O Mnemo grava tradução e explicação juntas no **campo Answer do Anki**: a tradução
+primeiro, seguida de um bloco HTML estilizado com marcador `data-mnemo-explanation`.
+Não há um novo campo no tipo de nota nem outra base para explicações. Textos e
+quebras de linha são preservados; HTML digitado é tratado como texto, sem execução.
+Exportação, importação e backups preservam esse bloco. Notas antigas continuam
+funcionando sem explicação.
+
+Na API JSON e multipart, use `explanation`; `note.content.explanation` devolve o
+texto separado. Em uma edição, omitir o campo preserva a explicação e enviar
+`""` a remove. Evite remover o marcador HTML no editor do Anki para manter essa
+separação no Mnemo.
+
+A conclusão da sessão mostra frases distintas revisadas, tempo decorrido,
+tempo médio por frase e percentuais de acerto. **Acerto em frases novas** considera
+apenas a primeira resposta a cartões novos; **Acerto total** inclui todas as
+avaliações da sessão. Difícil, Bom e Fácil contam como acerto; Errei, como falha.
+São resultados observados nesta sessão, não uma estimativa de retenção futura.
+Desfazer uma avaliação também a remove do resumo. O modo foco permanece ativo
+na conclusão até voltar à home ou desligá-lo.
+
 ## Instalar como aplicativo (PWA)
 
 O Mnemo pode ser instalado pelo menu do navegador e abre em uma janela própria.

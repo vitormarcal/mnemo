@@ -23,7 +23,7 @@ test.beforeEach(async ({ page }, info) => {
 });
 
 async function open(page) {
-  await page.goto("/");
+  await page.goto("/frases");
   await expect(page.locator("#phrase-count")).not.toHaveText("—");
 }
 
@@ -34,6 +34,14 @@ async function add(page, question = "Hello world!", audio) {
   if (audio) await page.locator("#phrase-audio").setInputFiles(audio);
   await page.locator("#save-phrase").click();
   await expect(page.locator("#phrase-dialog")).toBeHidden();
+}
+
+async function start(page) {
+  if (new URL(page.url()).pathname !== "/") {
+    await page.getByRole("link", { name: "Revisar", exact: true }).click();
+    await expect(page.locator("#pending-count")).not.toHaveText("—");
+  }
+  await page.locator("#start-button").click();
 }
 
 async function answer(page, rating) {
@@ -67,7 +75,7 @@ test("review automatically plays each card and supports replay", async ({
   await open(page);
   await add(page, "First audio");
   await add(page, "Second audio");
-  await page.locator("#start-button").click();
+  await start(page);
   await expect
     .poll(() => page.evaluate(() => window.audioPlays.length))
     .toBe(1);
@@ -95,20 +103,16 @@ test("native counts exceed the returned batch and remain correct after answering
   await open(page);
   await expect(page.locator("#pending-count")).toHaveText("120");
   const response = page.waitForResponse((r) => r.url().endsWith("/queue"));
-  await page.locator("#start-button").click();
+  await start(page);
   expect((await (await response).json()).items).toHaveLength(100);
-  await expect(page.locator("#review-position")).toHaveText(
-    "Revisão 1 · 120 pendentes",
-  );
+  await expect(page.locator("#review-position")).toHaveText("1 / 120");
   await expect(page.locator("#queue-breakdown")).toHaveAttribute(
     "aria-label",
     "120 novas, 0 em aprendizagem, 0 revisões",
   );
   await expect(page.locator("#progress-fill")).toHaveAttribute("max", "120");
   await answer(page, "easy");
-  await expect(page.locator("#review-position")).toHaveText(
-    "Revisão 2 · 119 pendentes",
-  );
+  await expect(page.locator("#review-position")).toHaveText("2 / 120");
   await expect(page.locator("#progress-fill")).toHaveAttribute("value", "1");
 });
 
@@ -187,18 +191,16 @@ test("all six cards return after thirty failures and graduate after good answers
   await open(page);
   await page.locator("#examples-button").click();
   await expect(page.locator("#phrase-count")).toHaveText("6");
-  await page.locator("#start-button").click();
+  await start(page);
   for (let i = 0; i < 30; i++) {
     await answer(page, "again");
     await expect(page.locator("#study")).toBeVisible();
-    await expect(page.locator("#review-position")).toContainText(
-      `Revisão ${i + 2} ·`,
-    );
+    await expect(page.locator("#review-position")).toContainText(`${i + 2} /`);
   }
   for (let i = 0; i < 24 && (await page.locator("#study").isVisible()); i++)
     await answer(page, "good");
-  await expect(page.locator("#completion-message")).toHaveText(
-    "6 frases revisadas.",
+  await expect(page.locator("#completion-message")).toContainText(
+    "Você revisou 6 frases",
   );
   await page.locator("#finish-button").click();
   await expect(page.locator("#pending-count")).toHaveText("0");
@@ -209,7 +211,7 @@ test("retry after a lost review response keeps the same operation and one revlog
 }) => {
   await open(page);
   await add(page);
-  await page.locator("#start-button").click();
+  await start(page);
   let first = true;
   const attempts = [];
   await page.route("**/cards/*/reviews", async (route) => {
@@ -230,7 +232,7 @@ test("retry after a lost review response keeps the same operation and one revlog
     "Clique na mesma avaliação",
   );
   await page.locator('[data-rating="again"]').click();
-  await expect(page.locator("#review-position")).toContainText("Revisão 2 ·");
+  await expect(page.locator("#review-position")).toContainText("2 /");
   expect(attempts).toHaveLength(2);
   expect(attempts[0]).toEqual(attempts[1]);
   const history = await page.request.get(attempts[0].url, {
@@ -269,7 +271,7 @@ test("native audio, deck persistence and mobile layout", async ({ page }) => {
   });
   await expect(page.locator(".phrase-question img")).toHaveCount(0);
   const downloaded = page.waitForResponse((r) => r.url().endsWith("/audio"));
-  await page.locator("#start-button").click();
+  await start(page);
   const response = await downloaded;
   expect(response.headers()["content-type"]).toBe("audio/wav");
   expect(await response.body()).toEqual(audio);
@@ -349,9 +351,10 @@ test("speech defaults, preview, automatic media and regeneration preserve the re
   const original = await (
     await page.request.get(audioPath, { headers })
   ).body();
-  await page.locator("#start-button").click();
+  await start(page);
   await answer(page, "again");
   await page.locator("#back-button").click();
+  await page.getByRole("link", { name: "Frases", exact: true }).click();
   const before = await (await page.request.get(cardPath, { headers })).json();
   expect(before.version).toBe(1);
   await page.locator("#voice-settings-button").click();
@@ -468,7 +471,7 @@ test("undo from completion survives a lost response and produces a fresh review"
 }) => {
   await open(page);
   await add(page);
-  await page.locator("#start-button").click();
+  await start(page);
   await answer(page, "easy");
   await expect(page.locator("#completion")).toBeVisible();
   let lose = true;
@@ -488,12 +491,10 @@ test("undo from completion survives a lost response and produces a fresh review"
   await expect(page.locator("#study")).toBeVisible();
   expect(keys).toHaveLength(2);
   expect(keys[0]).toBe(keys[1]);
-  await expect(page.locator("#review-position")).toHaveText(
-    "Revisão 1 · 1 pendente",
-  );
+  await expect(page.locator("#review-position")).toHaveText("1 / 1");
   await answer(page, "easy");
-  await expect(page.locator("#completion-message")).toHaveText(
-    "1 frase revisada.",
+  await expect(page.locator("#completion-message")).toContainText(
+    "Você revisou 1 frase",
   );
 });
 
@@ -538,7 +539,7 @@ test("a pending undo blocks subsequent answers until its result is recovered", a
   await open(page);
   await add(page, "First phrase");
   await add(page, "Second phrase");
-  await page.locator("#start-button").click();
+  await start(page);
   await answer(page, "easy");
   let first = true;
   await page.route("**/reviews/undo", async (route) => {
@@ -554,13 +555,9 @@ test("a pending undo blocks subsequent answers until its result is recovered", a
   await page.locator("#reveal-button").click();
   await expect(page.locator('[data-rating="easy"]')).toBeDisabled();
   await undo.click();
-  await expect(page.locator("#review-position")).toHaveText(
-    "Revisão 1 · 2 pendentes",
-  );
+  await expect(page.locator("#review-position")).toHaveText("1 / 2");
   await answer(page, "easy");
-  await expect(page.locator("#review-position")).toHaveText(
-    "Revisão 2 · 1 pendente",
-  );
+  await expect(page.locator("#review-position")).toHaveText("2 / 2");
 });
 
 test("delete a deck requires confirmation and resets the persisted selection", async ({

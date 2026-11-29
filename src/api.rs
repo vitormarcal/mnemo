@@ -285,6 +285,7 @@ pub async fn check_phrase(
 #[derive(utoipa::ToSchema)]
 #[allow(dead_code)]
 pub struct MultipartPhrase {
+    explanation: Option<String>,
     question: String,
     answer: String,
     deck_id: Option<String>,
@@ -350,8 +351,15 @@ pub async fn upload_phrase(
                     json!({"data":STANDARD.encode(&bytes),"content_type":audio_type(&bytes)?}),
                 );
             }
-        } else if ["question", "answer", "deck_id", "external_id", "speech"]
-            .contains(&name.as_str())
+        } else if [
+            "question",
+            "answer",
+            "explanation",
+            "deck_id",
+            "external_id",
+            "speech",
+        ]
+        .contains(&name.as_str())
         {
             let text = field
                 .text()
@@ -709,7 +717,7 @@ pub async fn edit_note(
     ApiPath((learner, id)): ApiPath<(String, String)>,
     ApiJson(input): ApiJson<EditNote>,
 ) -> Result<Json<Note>, ApiError> {
-    Ok(Json(state.engine.call("edit_note",Some(&learner),json!({"note_id":id,"question":input.question,"answer":input.answer,"expected_revision":input.expected_revision})).await?))
+    Ok(Json(state.engine.call("edit_note",Some(&learner),json!({"note_id":id,"question":input.question,"answer":input.answer,"explanation":input.explanation,"expected_revision":input.expected_revision})).await?))
 }
 #[utoipa::path(delete,path="/v1/learners/{learner}/notes/{id}",params(("learner"=String,Path),("id"=String,Path)),request_body=DeleteNote,responses((status=200,body=Deleted),(status=401,body=crate::error::ErrorBody),(status=409,body=crate::error::ErrorBody)),security(("bearer"=[])))]
 pub async fn delete_note(

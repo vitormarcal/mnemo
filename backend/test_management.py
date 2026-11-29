@@ -44,6 +44,65 @@ class ManagementTests(unittest.TestCase):
         )
         return self.call("review", **self.review_args)
 
+    def test_explanation_is_styled_in_anki_answer_and_survives_edit_and_exchange(self):
+        text = "Far = longe, distante\nEast = leste\n<script>alert(1)</script>"
+        phrase = self.call(
+            "create_phrase",
+            question="Far East",
+            answer="Extremo Oriente",
+            explanation=text,
+        )
+        profile = self.backend.profiles["pessoal"]
+        note = profile.col.get_note(int(phrase["note"]["id"]))
+        self.assertEqual(len(note.fields), 4)
+        self.assertIn('data-mnemo-explanation="1"', note["Answer"])
+        self.assertIn("background:#e7f3ee", note["Answer"])
+        self.assertNotIn("<script>", note["Answer"])
+        self.assertEqual(phrase["note"]["content"]["answer"], "Extremo Oriente")
+        self.assertEqual(phrase["note"]["content"]["explanation"], text)
+        edited = self.call(
+            "edit_note",
+            note_id=phrase["note"]["id"],
+            question="Far East",
+            answer="No Extremo Oriente",
+            expected_revision=phrase["note"]["revision"],
+        )
+        self.assertEqual(edited["content"]["explanation"], text)
+        package = self.call("export_collection")
+        self.call("import_collection", path=package["path"])
+        restored = self.call("note", note_id=phrase["note"]["id"])
+        self.assertEqual(restored["content"]["explanation"], text)
+        cleared = self.call(
+            "edit_note",
+            note_id=restored["id"],
+            question="Far East",
+            answer="Extremo Oriente",
+            explanation="",
+            expected_revision=restored["revision"],
+        )
+        self.assertEqual(cleared["content"]["explanation"], "")
+
+    def test_explanation_limits_are_independent_from_translation_in_backups(self):
+        phrase = self.call(
+            "create_phrase",
+            question="Long explanation",
+            answer="a" * 2000,
+            explanation="b" * 2000,
+        )
+        backup = self.backend.call("backup_create", None, {})
+        self.backend.call("backup_restore", None, {"id": backup["id"]})
+        self.assertEqual(
+            self.call("note", note_id=phrase["note"]["id"])["content"]["explanation"],
+            "b" * 2000,
+        )
+        with self.assertRaises(Error):
+            self.call(
+                "create_phrase",
+                question="Invalid explanation",
+                answer="Answer",
+                explanation="x" * 2001,
+            )
+
     def test_delete_deck_removes_descendants_and_restores_from_safety_backup(self):
         parent = self.call("create_deck", name="Delete me")
         child = self.call("create_deck", name="Delete me::Child")

@@ -27,6 +27,9 @@
           >mnemo<span class="brand-dot">.</span></span
         ></a
       >
+      <nav class="primary-nav" aria-label="Navegação principal">
+        <a href="/">Revisar</a><a href="/frases">Frases</a>
+      </nav>
       <button
         id="profile-button"
         class="profile-button"
@@ -96,7 +99,13 @@
           <span class="plus" aria-hidden="true">+</span> Adicionar frase</button
         ><span id="next-review" class="next-review"></span>
       </div>
+    </main>
 
+    <main id="library-page" class="dashboard" hidden>
+      <div class="page-intro">
+        <h1>Frases</h1>
+        <div id="library-actions"></div>
+      </div>
       <section class="library" aria-labelledby="library-title">
         <div class="section-heading">
           <button id="manage-button" class="text-button">
@@ -136,8 +145,8 @@
     <main id="study" class="study" hidden>
       <div class="study-top">
         <button id="back-button" class="text-button back-button">
-          <span aria-hidden="true">←</span> Voltar</button
-        ><span class="study-label">UM MOMENTO PARA LEMBRAR</span>
+          <span aria-hidden="true">←</span> Voltar
+        </button>
         <div class="mode-switch" role="group" aria-label="Modo de revisão">
           <button id="listen-mode" class="active" aria-pressed="true">
             Ouvir</button
@@ -157,7 +166,7 @@
         aria-busy="false"
       >
         <div class="question-line">
-          <kbd class="audio-shortcut">R</kbd
+          <kbd class="audio-shortcut" hidden>R</kbd
           ><button
             id="audio-button"
             class="audio-button"
@@ -176,14 +185,12 @@
           ></div>
         </div>
         <div class="answer-space">
-          <p id="recall-hint" class="recall-hint">
-            Ouça a frase e tente lembrar o significado.
-          </p>
           <p id="answer" class="answer" hidden></p>
+          <div id="explanation" class="explanation" hidden></div>
         </div>
         <div id="study-error" class="notice error" role="alert" hidden></div>
         <button id="reveal-button" class="button primary reveal-button">
-          <kbd>Espaço</kbd> Mostrar resposta
+          Mostrar resposta
         </button>
         <div id="ratings" class="ratings" hidden>
           <button
@@ -191,31 +198,28 @@
             data-rating="again"
             title="Não lembrei a resposta"
           >
-            <span><kbd>1</kbd> Errei</span
-            ><small data-interval="again">…</small>
+            <span>Errei</span><small data-interval="again">…</small>
           </button>
           <button
             class="rating hard"
             data-rating="hard"
             title="Lembrei a resposta com esforço"
           >
-            <span><kbd>2</kbd> Difícil</span
-            ><small data-interval="hard">…</small>
+            <span>Difícil</span><small data-interval="hard">…</small>
           </button>
           <button
             class="rating good"
             data-rating="good"
             title="Lembrei a resposta"
           >
-            <span><kbd>3</kbd><kbd class="space-shortcut">Espaço</kbd> Bom</span
-            ><small data-interval="good">…</small>
+            <span>Bom</span><small data-interval="good">…</small>
           </button>
           <button
             class="rating easy"
             data-rating="easy"
             title="Lembrei sem esforço"
           >
-            <span><kbd>4</kbd> Fácil</span><small data-interval="easy">…</small>
+            <span>Fácil</span><small data-interval="easy">…</small>
           </button>
         </div>
         <button id="retry-preview" class="text-button" hidden>
@@ -236,20 +240,27 @@
           ><span>Entrar no modo foco</span>
         </button>
       </div>
-      <p class="keyboard-help">
-        <kbd>R</kbd> ouvir <span>·</span> <kbd>Espaço</kbd> mostrar resposta /
-        bom <span>·</span> <kbd>1</kbd>–<kbd>4</kbd> avaliar
-      </p>
     </main>
 
     <main id="completion" class="completion" hidden>
-      <div class="completion-icon" aria-hidden="true">✓</div>
-      <h1>Sessão concluída</h1>
-      <p id="completion-message"></p>
-      <button class="text-button undo-review" hidden>Desfazer avaliação</button>
-      <p id="undo-error" class="notice error" role="alert" hidden></p>
-      <button id="finish-button" class="button primary">
-        Voltar para minhas frases <span aria-hidden="true">→</span>
+      <section class="completion-card">
+        <div class="completion-icon" aria-hidden="true">✓</div>
+        <h1>Sessão concluída!</h1>
+        <p id="completion-message"></p>
+        <div class="completion-results">
+          <p id="completion-new-result" hidden>
+            Acerto em frases novas: <strong id="completion-new-rate"></strong>
+          </p>
+          <p>Acerto total: <strong id="completion-rate"></strong></p>
+        </div>
+        <button class="text-button undo-review" hidden>
+          Desfazer avaliação
+        </button>
+        <p id="undo-error" class="notice error" role="alert" hidden></p>
+        <button id="finish-button" class="button primary">Voltar</button>
+      </section>
+      <button id="completion-focus-button" class="button focus-button">
+        <span>Entrar no modo foco</span>
       </button>
     </main>
 
@@ -296,6 +307,16 @@
             maxlength="2000"
             placeholder="Tradução ou resposta"
             required
+          ></textarea>
+          <label for="phrase-explanation"
+            >Explicação <span class="optional">(opcional)</span></label
+          >
+          <textarea
+            id="phrase-explanation"
+            name="explanation"
+            rows="4"
+            maxlength="2000"
+            placeholder="Vocabulário, contexto ou uma dica para lembrar"
           ></textarea>
           <label class="checkbox-label"
             ><input id="generate-audio" type="checkbox" checked /> Gerar áudio
@@ -513,6 +534,10 @@
           maxlength="2000"
           required
         ></textarea>
+        <label for="edit-explanation"
+          >Explicação <span class="optional">(opcional)</span></label
+        >
+        <textarea id="edit-explanation" rows="4" maxlength="2000"></textarea>
         <p class="field-help">
           Ao alterar a frase original, gere um novo áudio após salvar. O
           progresso de estudo é preservado.

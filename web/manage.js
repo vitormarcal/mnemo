@@ -13,6 +13,7 @@ function openEdit(phrase) {
   editingPhrase = phrase;
   $("edit-question").value = phrase.note.content.question;
   $("edit-answer").value = phrase.note.content.answer;
+  $("edit-explanation").value = phrase.note.content.explanation || "";
   notice("edit-error", "");
   $("edit-dialog").showModal();
 }
@@ -45,6 +46,7 @@ $("edit-form").addEventListener("submit", (event) => {
       body: {
         question: $("edit-question").value,
         answer: $("edit-answer").value,
+        explanation: $("edit-explanation").value,
         expected_revision: editingPhrase.note.revision,
       },
     }),

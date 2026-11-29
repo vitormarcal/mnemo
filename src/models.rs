@@ -29,6 +29,7 @@ pub struct Card {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct Content {
+    pub explanation: String,
     pub question: String,
     pub answer: String,
     pub audio_url: Option<String>,
@@ -128,6 +129,7 @@ pub struct ReviewInput {
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewPhrase {
+    pub explanation: Option<String>,
     pub speech: Option<SpeechSettings>,
     pub question: String,
     pub answer: String,
@@ -272,6 +274,7 @@ pub struct RestoreResult {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EditNote {
+    pub explanation: Option<String>,
     pub question: String,
     pub answer: String,
     pub expected_revision: String,

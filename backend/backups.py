@@ -18,9 +18,11 @@ from anki.collection import Collection
 from anki.notes import NoteFieldsCheckResult
 
 if __package__:
+    from .content import read_answer
     from .errors import Error
     from .library import field_text
 else:
+    from content import read_answer
     from errors import Error
     from library import field_text
 
@@ -87,12 +89,12 @@ def validate_profile(folder):
         ):
             note = collection.get_note(note_id)
             question = field_text(collection, note["Question"])
-            answer = field_text(collection, note["Answer"])
+            answer, explanation = read_answer(collection, note["Answer"])
             external = field_text(collection, note["ExternalId"])
             if (
                 not question.strip()
                 or not answer.strip()
-                or max(len(question), len(answer)) > 2000
+                or max(len(question), len(answer), len(explanation)) > 2000
                 or note.fields_check() == NoteFieldsCheckResult.DUPLICATE
                 or (external and external in external_ids)
             ):

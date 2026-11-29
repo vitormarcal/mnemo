@@ -1,6 +1,7 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
+const isLibraryPage = location.pathname === "/frases";
 const ratings = ["again", "hard", "good", "easy"];
 const canSpeak =
   "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
@@ -19,6 +20,7 @@ const state = {
   queueCounts: { new: 0, learning: 0, review: 0 },
   answerCount: 0,
   sessionAnswers: [],
+  sessionStarted: null,
   undo: null,
   undoPending: null,
   reviewedIds: new Set(),
@@ -191,10 +193,13 @@ function toast(message) {
 function show(screen) {
   state.screen = screen;
   for (const name of ["dashboard", "study", "completion"])
-    $(name).hidden = screen !== name;
-  if (screen !== "study") {
+    $(name).hidden = screen !== name || (name === "dashboard" && isLibraryPage);
+  $("library-page").hidden = screen !== "dashboard" || !isLibraryPage;
+  if (screen === "dashboard") {
     document.body.classList.remove("focus");
-    $("focus-button").querySelector("span").textContent = "Entrar no modo foco";
+    updateFocusButtons();
+  }
+  if (screen !== "study") {
     stopAudio();
     state.token++;
   }
@@ -224,6 +229,8 @@ function phraseContent(phrase) {
       typeof content.question === "string"
         ? content.question
         : "Conteúdo sem pergunta",
+    explanation:
+      typeof content.explanation === "string" ? content.explanation : "",
     answer:
       typeof content.answer === "string"
         ? content.answer
@@ -427,7 +434,7 @@ async function loadDashboard({ quiet = false, refreshLibrary = true } = {}) {
       data.next_review_at && !data.pending
         ? `Próxima revisão: ${new Date(data.next_review_at).toLocaleString("pt-BR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`
         : "";
-    if (refreshLibrary) await loadLibrary();
+    if (refreshLibrary && isLibraryPage) await loadLibrary();
   } catch (error) {
     if (
       learner === state.learner &&
@@ -466,11 +473,8 @@ function renderPrompt() {
   );
   $("answer").textContent = content.answer;
   $("answer").hidden = !state.revealed;
-  $("recall-hint").hidden = state.revealed;
-  $("recall-hint").textContent =
-    state.mode === "listen"
-      ? "Ouça a frase e tente lembrar o significado."
-      : "Leia a frase e tente lembrar o significado.";
+  $("explanation").textContent = content.explanation;
+  $("explanation").hidden = !state.revealed || !content.explanation;
   $("reveal-button").hidden = state.revealed;
   $("ratings").hidden = !state.revealed;
   $("listen-mode").classList.toggle("active", state.mode === "listen");
@@ -580,13 +584,40 @@ function renderRatings() {
   }
 }
 
+function renderCompletion() {
+  const count = state.reviewedIds.size;
+  const seconds = Math.max(
+    0,
+    Math.round((performance.now() - state.sessionStarted) / 1000),
+  );
+  const duration =
+    seconds < 60
+      ? `${seconds} ${seconds === 1 ? "segundo" : "segundos"}`
+      : `${Math.floor(seconds / 60)} ${seconds < 120 ? "minuto" : "minutos"}`;
+  const average = new Intl.NumberFormat("pt-BR", {
+    maximumFractionDigits: 1,
+  }).format(count ? seconds / count : 0);
+  $("completion-message").textContent =
+    `Você revisou ${count} ${count === 1 ? "frase" : "frases"} em ${duration} (${average}s/frase)`;
+  const newAnswers = state.sessionAnswers.filter((answer) => answer.wasNew);
+  const rate = (answers) =>
+    `${Math.round((100 * answers.filter((answer) => answer.rating !== "again").length) / answers.length)}%`;
+  $("completion-rate").textContent = state.sessionAnswers.length
+    ? rate(state.sessionAnswers)
+    : "—";
+  $("completion-new-result").hidden = !newAnswers.length;
+  $("completion-new-rate").textContent = newAnswers.length
+    ? rate(newAnswers)
+    : "";
+  updateFocusButtons();
+}
+
 async function loadCard() {
   stopAudio();
   renderUndo();
   if (!state.queue.length) {
     show("completion");
-    $("completion-message").textContent =
-      `${state.reviewedIds.size} ${state.reviewedIds.size === 1 ? "frase revisada" : "frases revisadas"}.`;
+    renderCompletion();
     $("finish-button").focus();
     return;
   }
@@ -613,7 +644,7 @@ async function loadCard() {
     `${newCount} novas, ${learning} em aprendizagem, ${review} revisões`,
   );
   $("review-position").textContent =
-    `Revisão ${state.answerCount + 1} · ${pending} ${pending === 1 ? "pendente" : "pendentes"}`;
+    `${state.answerCount + 1} / ${Math.max(state.sessionTotal, state.answerCount + pending)}`;
   $("progress-fill").max = Math.max(1, state.sessionTotal);
   $("progress-fill").value = state.completedIds.size;
   renderPrompt();
@@ -652,6 +683,7 @@ async function startStudy() {
     state.queueCounts = queue.counts;
     state.answerCount = 0;
     state.sessionAnswers = [];
+    state.sessionStarted = performance.now();
     state.undo = queue.undo;
     state.undoPending = null;
     state.reviewedIds = new Set();
@@ -691,6 +723,7 @@ async function submitRating(rating) {
   if (!state.pending)
     state.pending = {
       rating,
+      wasNew: state.queue[0].card.state === "new",
       key: crypto.randomUUID(),
       version: state.preview.version,
       reviewToken: state.preview.review_token,
@@ -712,7 +745,12 @@ async function submitRating(rating) {
     });
     const queue = await request(`/queue${deckFilter()}`);
     state.undo = queue.undo;
-    state.sessionAnswers.push({ cardId: id, reviewId: result.review_id });
+    state.sessionAnswers.push({
+      cardId: id,
+      reviewId: result.review_id,
+      rating: attempt.rating,
+      wasNew: attempt.wasNew,
+    });
     state.reviewedIds.add(id);
     state.answerCount++;
     if (result.card?.state === "review") state.completedIds.add(id);
@@ -1054,12 +1092,19 @@ for (const mode of ["listen", "read"])
   });
 for (const button of document.querySelectorAll("[data-rating]"))
   button.addEventListener("click", () => submitRating(button.dataset.rating));
-$("focus-button").addEventListener("click", () => {
-  const focused = document.body.classList.toggle("focus");
-  $("focus-button").querySelector("span").textContent = focused
+function updateFocusButtons() {
+  const text = document.body.classList.contains("focus")
     ? "Sair do modo foco"
     : "Entrar no modo foco";
-});
+  for (const id of ["focus-button", "completion-focus-button"])
+    $(id).querySelector("span").textContent = text;
+}
+for (const id of ["focus-button", "completion-focus-button"]) {
+  $(id).addEventListener("click", () => {
+    document.body.classList.toggle("focus");
+    updateFocusButtons();
+  });
+}
 document.addEventListener("keydown", (event) => {
   if (
     state.screen !== "study" ||
@@ -1215,6 +1260,17 @@ speechUi.init({
 $("phrase-dialog").addEventListener("cancel", (event) => {
   if (phraseSaving) event.preventDefault();
 });
+document.body.classList.toggle("library-page", isLibraryPage);
+for (const link of document.querySelectorAll(".primary-nav a")) {
+  if (new URL(link.href).pathname === location.pathname)
+    link.setAttribute("aria-current", "page");
+}
+if (isLibraryPage) {
+  $("library-actions").append(
+    document.querySelector(".deck-toolbar"),
+    $("add-button"),
+  );
+}
 updateProfile();
 loadDashboard();
 // Keep newly due reviews visible without interrupting a session or an open form.

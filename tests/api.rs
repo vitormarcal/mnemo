@@ -1194,3 +1194,32 @@ async fn delete_deck_requires_confirmation_and_preserves_other_decks() {
     assert_eq!(error["error"]["code"], "protected_deck");
     app.close().await;
 }
+
+#[tokio::test]
+async fn explanations_are_separate_in_http_content_and_preserved_on_edits() {
+    let app = App::new().await;
+    let (status, phrase) = call(&app.router, "POST", "/v1/learners/alice/phrases",
+        json!({"question":"Far East","answer":"Extremo Oriente","explanation":"Far = longe\nEast = leste"}), None).await;
+    assert_eq!(status, StatusCode::CREATED, "{phrase}");
+    assert_eq!(phrase["note"]["content"]["answer"], "Extremo Oriente");
+    assert_eq!(
+        phrase["note"]["content"]["explanation"],
+        "Far = longe\nEast = leste"
+    );
+    let path = format!(
+        "/v1/learners/alice/notes/{}",
+        phrase["note"]["id"].as_str().unwrap()
+    );
+    let (status, edited) = call(&app.router, "PATCH", &path,
+        json!({"question":"Far East","answer":"No Extremo Oriente","expected_revision":phrase["note"]["revision"]}), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        edited["content"]["explanation"],
+        "Far = longe\nEast = leste"
+    );
+    let (status, cleared) = call(&app.router, "PATCH", &path,
+        json!({"question":"Far East","answer":"Extremo Oriente","explanation":"","expected_revision":edited["revision"]}), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(cleared["content"]["explanation"], "");
+    app.close().await;
+}
