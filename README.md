@@ -99,6 +99,11 @@ A home é dedicada à revisão. A biblioteca e suas ações ficam em **Frases**
 tradução e avaliações, sem instruções ou atalhos escritos na tela; os atalhos
 continuam funcionando.
 
+Após adicionar uma frase, o formulário permanece aberto, limpa frase, tradução,
+explicação e arquivo de áudio e volta o foco ao primeiro campo. O baralho, a voz,
+a velocidade e a opção de geração automática são mantidos para o próximo cadastro.
+Falhas conservam o conteúdo para tentar novamente.
+
 O cadastro e a edição oferecem **Explicação (opcional)**, com até 2.000 caracteres.
 Ao revelar a resposta, ela aparece em um bloco separado abaixo da tradução.
 O Mnemo grava tradução e explicação juntas no **campo Answer do Anki**: a tradução

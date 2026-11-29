@@ -942,6 +942,7 @@ $("phrase-dialog").addEventListener("close", clearPhraseCheck);
 function openPhraseDialog() {
   if (state.data) renderDecks(state.data.decks);
   notice("form-error", "");
+  notice("form-success", "");
   $("phrase-dialog").showModal();
   schedulePhraseCheck(0);
   speechUi.openEditor();
@@ -994,6 +995,8 @@ $("phrase-form").addEventListener("submit", async (event) => {
     : "Salvando… ";
   clearPhraseCheck();
   notice("form-error", "");
+  notice("form-success", "");
+  let added = false;
   try {
     values.set("question", question);
     values.set("answer", answer);
@@ -1002,10 +1005,20 @@ $("phrase-form").addEventListener("submit", async (event) => {
       body: values,
       timeout: 60000,
     });
-    $("phrase-dialog").close();
-    $("phrase-form").reset();
+    for (const id of ["phrase-question", "phrase-answer", "phrase-explanation"])
+      $(id).value = "";
+    clearPhraseCheck();
+    clearEditorAudio();
+    added = true;
     await loadDashboard();
-    toast("Frase adicionada.");
+    const chosenDeck = values.get("deck_id");
+    if (
+      [...$("phrase-deck").options].some(
+        (option) => option.value === chosenDeck,
+      )
+    )
+      $("phrase-deck").value = chosenDeck;
+    notice("form-success", "Frase adicionada.");
   } catch (error) {
     if (error.code === "duplicate_phrase") showPhraseDuplicate();
     else notice("form-error", error.message);
@@ -1014,6 +1027,7 @@ $("phrase-form").addEventListener("submit", async (event) => {
     $("phrase-fields").disabled = false;
     $("save-phrase").firstChild.textContent = "Adicionar frase ";
     syncPhraseSaveButton();
+    if (added && $("phrase-dialog").open) $("phrase-question").focus();
   }
 });
 $("examples-button").addEventListener("click", async () => {

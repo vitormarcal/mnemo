@@ -33,7 +33,12 @@ async function add(page, question = "Hello world!", audio) {
   await page.locator("#phrase-answer").fill("Olá mundo!");
   if (audio) await page.locator("#phrase-audio").setInputFiles(audio);
   await page.locator("#save-phrase").click();
-  await expect(page.locator("#phrase-dialog")).toBeHidden();
+  await expect(page.locator("#phrase-question")).toHaveValue("");
+  await expect(page.locator("#save-phrase")).toBeEnabled();
+  await page
+    .locator("#phrase-dialog")
+    .getByRole("button", { name: "Cancelar", exact: true })
+    .click();
 }
 
 async function start(page) {
@@ -341,7 +346,12 @@ test("speech defaults, preview, automatic media and regeneration preserve the re
   );
   await page.locator("#save-phrase").click();
   const phrase = await (await created).json();
-  await expect(page.locator("#phrase-dialog")).toBeHidden();
+  await expect(page.locator("#phrase-question")).toHaveValue("");
+  await expect(page.locator("#save-phrase")).toBeEnabled();
+  await page
+    .locator("#phrase-dialog")
+    .getByRole("button", { name: "Cancelar", exact: true })
+    .click();
   const audioPath = phrase.note.content.audio_url.replace("/v1/", "/web-api/");
   const cardPath = audioPath.replace(
     /\/notes\/\d+\/audio$/,
@@ -400,7 +410,12 @@ test("speech failure preserves the form and manual uploads override generation",
   );
   await page.locator("#generate-audio").uncheck();
   await page.locator("#save-phrase").click();
-  await expect(page.locator("#phrase-dialog")).toBeHidden();
+  await expect(page.locator("#phrase-question")).toHaveValue("");
+  await expect(page.locator("#save-phrase")).toBeEnabled();
+  await page
+    .locator("#phrase-dialog")
+    .getByRole("button", { name: "Cancelar", exact: true })
+    .click();
   await expect(page.locator("#phrase-count")).toHaveText("1");
   await page.locator("#add-button").click();
   await page.locator("#generate-audio").check();
@@ -414,7 +429,12 @@ test("speech failure preserves the form and manual uploads override generation",
   await expect(page.locator("#speech-editor-controls")).toBeHidden();
   await expect(page.locator("#generate-audio")).toBeDisabled();
   await page.locator("#save-phrase").click();
-  await expect(page.locator("#phrase-dialog")).toBeHidden();
+  await expect(page.locator("#phrase-question")).toHaveValue("");
+  await expect(page.locator("#save-phrase")).toBeEnabled();
+  await page
+    .locator("#phrase-dialog")
+    .getByRole("button", { name: "Cancelar", exact: true })
+    .click();
   await expect(page.locator("#phrase-count")).toHaveText("2");
 });
 

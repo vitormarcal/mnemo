@@ -36,7 +36,12 @@ test("clean review home, separate library and optional explanation", async ({
   await page.locator("#save-phrase").click();
   const note = (await (await saved).json()).note;
   expect(note.content.explanation).toBe(explanation);
-  await expect(page.locator("#phrase-dialog")).toBeHidden();
+  await expect(page.locator("#phrase-question")).toHaveValue("");
+  await expect(page.locator("#save-phrase")).toBeEnabled();
+  await page
+    .locator("#phrase-dialog")
+    .getByRole("button", { name: "Cancelar", exact: true })
+    .click();
   await page.getByRole("button", { name: "Editar", exact: true }).click();
   await expect(page.locator("#edit-explanation")).toHaveValue(explanation);
   await page
@@ -91,7 +96,12 @@ test("completion summarizes this session and keeps focus mode", async ({
     await page.locator("#phrase-question").fill(text);
     await page.locator("#phrase-answer").fill("Tradução");
     await page.locator("#save-phrase").click();
-    await expect(page.locator("#phrase-dialog")).toBeHidden();
+    await expect(page.locator("#phrase-question")).toHaveValue("");
+    await expect(page.locator("#save-phrase")).toBeEnabled();
+    await page
+      .locator("#phrase-dialog")
+      .getByRole("button", { name: "Cancelar", exact: true })
+      .click();
   }
   await page.locator("#start-button").click();
   await page.locator("#focus-button").click();
@@ -131,4 +141,71 @@ test("completion summarizes this session and keeps focus mode", async ({
   await page.locator("#finish-button").click();
   await expect(page.locator("#dashboard")).toBeVisible();
   await expect(page.locator("body")).not.toHaveClass(/focus/);
+});
+
+test("adding consecutive phrases clears content and keeps the form and preferences", async ({
+  page,
+}) => {
+  await page.addInitScript(
+    (profile) => localStorage.setItem("mnemo.learner", profile),
+    randomUUID(),
+  );
+  await page.goto("/frases");
+  await page.locator("#new-deck-button").click();
+  await page.locator("#deck-name").fill("Batch deck");
+  await page.locator("#save-deck").click();
+  await expect(page.locator("#deck-dialog")).toBeHidden();
+  await page.locator("#add-button").click();
+  const otherDeck = await page
+    .locator("#phrase-deck option")
+    .evaluateAll(
+      (options) =>
+        options.find((option) => option.textContent === "Geral").value,
+    );
+  await page.locator("#phrase-deck").selectOption(otherDeck);
+  await expect(page.locator("#phrase-voice option")).toHaveCount(3);
+  await page.locator("#phrase-voice").selectOption("en-GB-SoniaNeural");
+  await page.locator("#phrase-rate").selectOption("-15");
+  await page.locator("#generate-audio").uncheck();
+  await page.locator("#phrase-question").fill("Batch one");
+  await page.locator("#phrase-answer").fill("Primeira");
+  await page.locator("#phrase-explanation").fill("Explicação anterior");
+  await page
+    .locator("#phrase-audio")
+    .setInputFiles("tests/fixtures/speech.mp3");
+  let saved = page.waitForResponse((response) =>
+    response.url().endsWith("/phrases/upload"),
+  );
+  await page.locator("#save-phrase").click();
+  const first = await (await saved).json();
+  await expect(page.locator("#form-success")).toHaveText("Frase adicionada.");
+  await expect(page.locator("#phrase-dialog")).toBeVisible();
+  for (const id of [
+    "phrase-question",
+    "phrase-answer",
+    "phrase-explanation",
+    "phrase-audio",
+  ])
+    await expect(page.locator(`#${id}`)).toHaveValue("");
+  await expect(page.locator("#phrase-question")).toBeFocused();
+  await expect(page.locator("#phrase-deck")).toHaveValue(otherDeck);
+  await expect(page.locator("#phrase-voice")).toHaveValue("en-GB-SoniaNeural");
+  await expect(page.locator("#phrase-rate")).toHaveValue("-15");
+  await expect(page.locator("#generate-audio")).not.toBeChecked();
+  await expect(page.locator("#generate-audio")).toBeEnabled();
+  await expect(page.locator("#audio-preview")).toBeHidden();
+  await page.locator("#phrase-question").fill("Batch two");
+  await page.locator("#phrase-answer").fill("Segunda");
+  saved = page.waitForResponse((response) =>
+    response.url().endsWith("/phrases/upload"),
+  );
+  await page.locator("#save-phrase").click();
+  const second = await (await saved).json();
+  await expect(page.locator("#phrase-question")).toHaveValue("");
+  await expect(page.locator("#save-phrase")).toBeEnabled();
+  expect(first.note.id).not.toBe(second.note.id);
+  expect(second.note.content.explanation).toBe("");
+  expect(second.note.content.audio_url).toBeNull();
+  expect(second.card.deck_id).toBe(otherDeck);
+  await expect(page.locator("#phrase-dialog")).toBeVisible();
 });
