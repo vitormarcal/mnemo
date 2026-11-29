@@ -50,6 +50,7 @@ pub struct Phrase {
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct Deck {
+    pub can_delete: bool,
     pub id: String,
     pub name: String,
     pub speech: SpeechSettings,
@@ -318,4 +319,18 @@ pub struct CollectionUpload {
     #[schema(value_type=String,format=Binary)]
     pub package: String,
     pub confirm: bool,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteDeck {
+    pub confirm: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct DeletedDeck {
+    pub deleted: bool,
+    pub deleted_deck_ids: Vec<String>,
+    pub deleted_cards: usize,
+    pub safety_backup: String,
 }

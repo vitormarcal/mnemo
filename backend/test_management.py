@@ -44,6 +44,86 @@ class ManagementTests(unittest.TestCase):
         )
         return self.call("review", **self.review_args)
 
+    def test_delete_deck_removes_descendants_and_restores_from_safety_backup(self):
+        parent = self.call("create_deck", name="Delete me")
+        child = self.call("create_deck", name="Delete me::Child")
+        phrases = [
+            self.call(
+                "create_phrase", question=name, answer="Answer", deck_id=deck["id"]
+            )
+            for name, deck in [("Parent phrase", parent), ("Child phrase", child)]
+        ]
+        card = phrases[1]["card"]["id"]
+        preview = self.call("preview", card_id=card, deck_id=child["id"])
+        self.call(
+            "review",
+            card_id=card,
+            rating="easy",
+            expected_version=preview["version"],
+            review_token=preview["review_token"],
+            key="child-review",
+        )
+        self.call(
+            "speech_settings", deck_id=child["id"], voice="en-US-AvaNeural", rate=10
+        )
+        other = self.backend.call(
+            "create_phrase", "other", {"question": "Private", "answer": "Private"}
+        )
+        deleted = self.call("delete_deck", deck_id=parent["id"], confirm=True)
+        self.assertEqual(set(deleted["deleted_deck_ids"]), {parent["id"], child["id"]})
+        self.assertEqual(deleted["deleted_cards"], 2)
+        self.assertEqual(self.call("dashboard")["phrases"], 1)
+        profile = self.backend.profiles["pessoal"]
+        for phrase in phrases:
+            self.assertEqual(
+                profile.col.db.scalar(
+                    "SELECT count(*) FROM notes WHERE id=?", int(phrase["note"]["id"])
+                ),
+                0,
+            )
+        with self.assertRaises(Error) as missing_history:
+            self.call("history", card_id=card)
+        self.assertEqual(missing_history.exception.status, 404)
+        self.assertEqual(
+            profile.meta.execute("SELECT count(*) FROM speech_settings").fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.backend.call("card", "other", {"card_id": other["card"]["id"]})["id"],
+            other["card"]["id"],
+        )
+        self.backend.call("backup_restore", None, {"id": deleted["safety_backup"]})
+        self.assertEqual(self.call("dashboard")["phrases"], 3)
+        self.assertEqual(len(self.call("history", card_id=card)["items"]), 1)
+        self.assertIn(child["id"], [deck["id"] for deck in self.call("decks")])
+
+    def test_delete_deck_rejects_unconfirmed_protected_and_missing_targets(self):
+        deck = self.call("create_deck", name="Keep me")
+        profile = self.backend.profiles["pessoal"]
+        for deck_id, confirm, code in [
+            (deck["id"], False, "validation_error"),
+            (str(profile.root_deck), True, "protected_deck"),
+            (str(profile.default_deck), True, "protected_deck"),
+            ("999999999999999", True, "not_found"),
+        ]:
+            with self.subTest(deck_id=deck_id, confirm=confirm):
+                with self.assertRaises(Error) as error:
+                    self.call("delete_deck", deck_id=deck_id, confirm=confirm)
+                self.assertEqual(error.exception.code, code)
+        self.assertEqual(self.backend.backups.list(), [])
+        with patch.object(
+            self.backend.backups,
+            "create",
+            side_effect=Error(503, "backup_failed", "Failed"),
+        ):
+            with self.assertRaises(Error):
+                self.call("delete_deck", deck_id=deck["id"], confirm=True)
+        self.assertIn(deck["id"], [item["id"] for item in self.call("decks")])
+        result = self.call("delete_deck", deck_id=deck["id"], confirm=True)
+        self.assertEqual(result["deleted_cards"], 0)
+        self.backend.close_profiles()
+        self.assertNotIn(deck["id"], [item["id"] for item in self.call("decks")])
+
     def test_transport_retention_preserves_recent_retries_and_pending_operations(self):
         result = self.answer()
         self.call("undo_review", review_id=result["review_id"], key="undo")
@@ -169,7 +249,7 @@ class ManagementTests(unittest.TestCase):
         self.assertEqual(self.call("dashboard")["phrases"], 1)
         self.assertEqual(len(self.backend.backups.list()), 1)
 
-    def test_native_undo_restores_fsrs_history_and_rejects_stale_replay(self):
+    def test_native_undo_restores_scheduling_history_and_rejects_stale_replay(self):
         result = self.answer()
         self.assertEqual(self.call("queue")["undo"]["review_id"], result["review_id"])
         undone = self.call("undo_review", review_id=result["review_id"], key="undo")

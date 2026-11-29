@@ -30,6 +30,7 @@ const state = {
   pending: null,
   saving: false,
   starting: false,
+  deletingDeck: false,
   mode: canSpeak ? "listen" : "read",
   token: 0,
   dashboardToken: 0,
@@ -46,6 +47,12 @@ function deckFilter() {
 }
 
 function renderDecks(decks) {
+  const selected = decks.find((deck) => deck.id === state.deckId);
+  $("delete-deck-button").disabled =
+    state.deletingDeck || !selected?.can_delete;
+  $("delete-deck-button").title = selected?.can_delete
+    ? "Excluir este baralho, sub-baralhos, frases e histórico"
+    : "Selecione um baralho. O baralho Geral é permanente.";
   $("deck-select").replaceChildren(
     new Option("Todos os baralhos", ""),
     ...decks.map((deck) => new Option(deck.name, deck.id)),
@@ -140,6 +147,7 @@ async function request(
       invalid_speech: "Confira a voz, a velocidade e o texto da frase.",
       audio_changed:
         "O áudio mudou em outra sessão. Atualize a lista e tente novamente.",
+      protected_deck: "O baralho Geral é permanente e não pode ser excluído.",
       duplicate_phrase: "Essa frase já está cadastrada neste perfil.",
       note_changed:
         "A frase mudou em outra sessão. Feche e abra a edição novamente.",
@@ -410,7 +418,7 @@ async function loadDashboard({ quiet = false, refreshLibrary = true } = {}) {
     $("phrase-count").textContent = data.phrases;
     $("word-count").textContent = data.unique_words;
     $("library-count").textContent = data.phrases;
-    $("start-button").disabled = !data.pending;
+    $("start-button").disabled = state.deletingDeck || !data.pending;
     $("start-button").firstChild.textContent = data.pending
       ? "Revisar agora "
       : "Tudo em dia ";
@@ -1089,6 +1097,46 @@ $("deck-select").addEventListener("change", () => {
     localStorage.setItem(`mnemo.deck.${state.learner}`, state.deckId);
   } catch {}
   loadDashboard({ quiet: true });
+});
+$("delete-deck-button").addEventListener("click", async () => {
+  const deck = state.data?.decks.find((item) => item.id === state.deckId);
+  if (state.deletingDeck || !deck?.can_delete) return;
+  if (
+    !confirm(
+      `Excluir o baralho “${deck.name}”, seus sub-baralhos e TODAS as frases e históricos contidos neles? Um backup completo será criado antes.`,
+    )
+  )
+    return;
+  state.deletingDeck = true;
+  for (const id of [
+    "delete-deck-button",
+    "deck-select",
+    "profile-button",
+    "new-deck-button",
+    "start-button",
+  ])
+    $(id).disabled = true;
+  let failure;
+  try {
+    await request(`/decks/${deck.id}`, {
+      method: "DELETE",
+      body: { confirm: true },
+      timeout: 300000,
+    });
+    state.deckId = "";
+    try {
+      localStorage.removeItem(`mnemo.deck.${state.learner}`);
+    } catch {}
+    toast("Baralho excluído. Um backup foi criado antes da exclusão.");
+  } catch (error) {
+    failure = error.message;
+  } finally {
+    state.deletingDeck = false;
+    for (const id of ["deck-select", "profile-button", "new-deck-button"])
+      $(id).disabled = false;
+    await loadDashboard({ quiet: true });
+    if (failure) notice("dashboard-error", failure);
+  }
 });
 $("new-deck-button").addEventListener("click", () => {
   notice("deck-error", "");

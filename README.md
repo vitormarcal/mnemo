@@ -20,23 +20,25 @@ O Anki calcula a fila, a elegibilidade dos cartões, os estados de cada botão,
 aprendizagem, reaprendizagem, calendário e histórico. O Mnemo não implementa
 fórmulas ou seleção próprias de repetição espaçada.
 
-O agendamento usa **FSRS nativo do Anki**, com retenção desejada inicial de
-**90%** e os parâmetros padrão fornecidos pelo backend. Cada cartão mantém
-seu estado de memória (estabilidade e dificuldade), atualizado a cada resposta.
-Sem histórico de estudo suficiente, não há parâmetros personalizados nem
-calibração automática dos parâmetros do modelo implementada no Mnemo.
+Coleções novas ou vazias usam as **mesmas opções verificadas no Anki Desktop do
+usuário**, pelo agendador clássico nativo do Anki (SM-2), com FSRS desativado:
 
-Aprendizagem e reaprendizagem têm um único passo de **10 minutos**. Os demais
-intervalos de Bom/Fácil são calculados pelo FSRS, incluindo o primeiro Fácil;
-não há mais um valor fixo de 4 dias. Fuzz, antecipação, limites diários e virada
-de dia continuam pertencendo ao Anki. Os rótulos vêm do backend oficial.
-Para esquecimento, use **Errei**; **Difícil** significa que você lembrou a resposta
-com esforço. A configuração segue as
-[orientações de FSRS do Anki](https://docs.ankiweb.net/manual/deck-options#fsrs).
+- Aprendizagem: **1 e 10 minutos**; reaprendizagem: **10 minutos**.
+- Graduação em Bom: **1 dia**; Fácil: **4 dias**.
+- Limites: **100 novos cartões** e **500 revisões por dia**.
+- Facilidade inicial: **250%**; multiplicadores Fácil **1,3**, Difícil **1,2** e
+  intervalo **1,0**; intervalo máximo **36.500 dias**.
 
-Esta versão inicializa coleções novas com FSRS. Coleções antigas com o motor
-clássico retornam `409 legacy_scheduler`, em vez de serem anunciadas como FSRS.
-Os dados de desenvolvimento da versão anterior foram descartados nesta mudança.
+Essas opções foram conferidas no preset Default do Anki Desktop em 28/11/2026;
+não são uma alegação de que todo Anki recém-instalado tenha os mesmos limites.
+Na primeira revisão, Errei, Difícil e Bom retornam os rótulos nativos
+**<1m**, **<6m** e **<10m**. Fácil está configurado para quatro dias, mas o fuzz
+nativo pode variar a previsão exibida. Não há intervalos calculados pela interface.
+
+Não há migração de coleções com conteúdo: elas mantêm suas configurações nativas,
+inclusive FSRS quando vierem assim de uma importação. O campo `engine` nas
+respostas do perfil identifica o agendador efetivo (`scheduler=sm2` ou
+`scheduler=fsrs`); o healthcheck global identifica somente a versão do Anki.
 
 ## Executar com mise
 
@@ -361,8 +363,9 @@ Idempotency-Key: <UUID da operação>
 
 `rating`: `again`, `hard`, `good`, `easy`. A versão é o número de respostas
 registradas pelo Anki. `card.memory_state` contém `stability` (dias) e
-`difficulty` (1–10), ou `null` antes da primeira resposta.
-`card.desired_retention` mostra a retenção nativa do cartão após estudá-lo.
+`difficulty` (1–10) quando o cartão usa FSRS; no agendador clássico, retorna
+`null`. `card.desired_retention` é a retenção nativa quando disponível, também
+podendo ser `null`.
 O token expira em 15 minutos e pertence ao cartão e versão
 de origem. Reenvie exatamente o mesmo corpo e chave se uma resposta se perder:
 a resposta original é devolvida sem contar outra revisão. Chaves são únicas por
@@ -385,8 +388,7 @@ O ator Rust termina de consumir a resposta mesmo quando o cliente desconecta.
 Histórico: `?after=ID_DO_REVLOG&limit=50`, com `next_cursor`. Os campos `interval`
 e `previous_interval` seguem o revlog Anki: positivos em dias e negativos em
 segundos. `factor` é o valor bruto do revlog Anki; não é o estado de dificuldade
-do cartão. O campo antigo `ease_factor` foi removido para não sugerir que o
-agendamento FSRS usa o fator de facilidade do SM-2. Revisões manuais podem ter
+do cartão. O histórico mantém o formato nativo do Anki. Revisões manuais podem ter
 `rating="manual"`.
 
 ### Editar, excluir e suspender
@@ -405,12 +407,26 @@ gere outro pelo botão da biblioteca. O arquivo anterior fica na mídia do Anki.
 edição antiga sobrescreva outra sessão; conflitos retornam `409 note_changed`.
 A validação de duplicidade continua valendo para edições.
 
+### Excluir baralho
+
+Selecione um baralho e clique em **Excluir baralho**. A confirmação informa que
+seus sub-baralhos, frases, cartões e acesso ao histórico também serão removidos.
+Um backup completo é criado antes; se o backup falhar, a exclusão não ocorre.
+A remoção usa a operação nativa do Anki. O baralho **Geral** e a raiz **Mnemo**
+são permanentes. Outros baralhos e perfis são preservados.
+
+`DELETE /decks/{id}` exige `{"confirm":true}`. A resposta informa
+`deleted_deck_ids`, `deleted_cards` e `safety_backup`. `Deck.can_delete` informa
+se a interface deve habilitar a ação. Após excluir, a interface seleciona todos
+os baralhos e limpa a seleção persistida. Para recuperar, restaure o backup em
+**Dados e backups**; a restauração substitui todos os perfis pelo snapshot.
+
 ### Desfazer a última avaliação
 
 A fila retorna `undo: {review_id, card_id}` quando o último passo nativo é uma
 avaliação desfazível, ou `null`. A interface oferece **Desfazer avaliação** durante
 a revisão e na conclusão. A operação usa `Collection.undo()`; restaura estado
-FSRS, revlog e contadores diários do Anki, sem fórmulas próprias.
+de agendamento, revlog e contadores diários do Anki, sem fórmulas próprias.
 
 ```http
 POST /v1/learners/pessoal/reviews/undo
@@ -433,7 +449,7 @@ possibilidade. O backend retorna `409 undo_unavailable` quando ela expirou.
 ### Troca com Anki Desktop
 
 Em **Dados e backups**, exporte o perfil para `.colpkg`. A exportação oficial
-inclui os baralhos, FSRS, histórico, IDs e áudio. Importe esse arquivo num perfil
+inclui os baralhos, configurações de agendamento, histórico, IDs e áudio. Importe esse arquivo num perfil
 separado do Anki Desktop: importar `.colpkg` substitui a coleção desse perfil.
 Para voltar, exporte a **coleção completa**, incluindo mídia, pelo Anki.
 
@@ -445,7 +461,7 @@ substitui somente o perfil de destino. Outros perfis são preservados.
 Preferências de voz locais são mantidas para baralhos cujos IDs continuem iguais;
 tokens e caches de idempotência anteriores à importação são descartados.
 
-O suporte é a coleções **originadas no Mnemo**, com FSRS, tipo `Mnemo Phrase`
+O suporte é a coleções **originadas no Mnemo**, com tipo `Mnemo Phrase`
 (um cartão por nota) e cartões sob o baralho `Mnemo`. Coleções genéricas,
 baralhos renomeados fora dessa raiz ou frases duplicadas são rejeitados antes da
 troca. Edições textuais com HTML do editor do Anki são convertidas para texto na
@@ -525,7 +541,7 @@ mudar. Não requer chave de API nem instalar o navegador Edge. Consulte o
 - `backend/backups.py`: snapshots completos e restauração recuperável.
 - `backend/transfers.py`: importação e exportação nativas `.colpkg`.
 - `web/manage.js`: edição e manutenção de dados.
-- `backend/scheduler.py`: configuração inicial de FSRS pela API nativa.
+- `backend/scheduler.py`: preset do Anki Desktop aplicado pela API nativa.
 - `backend/library.py`: paginação, consultas de leitura e índices derivados.
 - `backend/speech.py`: provider Edge, cache de vozes e de MP3.
 - `backend/test_worker.py`: testes com coleções e revlog nativos.

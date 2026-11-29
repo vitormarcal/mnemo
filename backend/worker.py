@@ -33,17 +33,17 @@ if __package__:
     from .backups import Backups
     from .errors import Error
     from .library import PhraseLibrary, field_text
-    from .scheduler import configure_fsrs
+    from .scheduler import configure_anki
     from .transfers import export_collection, import_collection
 else:
     from backups import Backups
     from errors import Error
     from library import PhraseLibrary, field_text
-    from scheduler import configure_fsrs
+    from scheduler import configure_anki
     from transfers import export_collection, import_collection
 
 VERSION = importlib.metadata.version("anki")
-ENGINE = f"anki/{VERSION};scheduler=fsrs"
+ENGINE = f"anki/{VERSION}"
 RATINGS = {"again": 0, "hard": 1, "good": 2, "easy": 3}
 TRANSPORT_RETENTION_SECONDS = 7 * 24 * 60 * 60
 MAX_AUDIO = 10 * 1024 * 1024
@@ -102,13 +102,6 @@ class Profile:
         folder.mkdir(parents=True, exist_ok=True)
         fresh = not (folder / "collection.anki2").exists()
         self.col = Collection(str(folder / "collection.anki2"))
-        if not fresh and not self.col.get_config("fsrs", False):
-            self.col.close()
-            raise Error(
-                409,
-                "legacy_scheduler",
-                "Legacy test collection: reset development data to initialize FSRS",
-            )
         # This sidecar stores transport metadata and voice preferences.
         # Anki remains the sole owner of cards, queues, media and review history.
         self.meta = sqlite3.connect(folder / "mnemo.sqlite3", isolation_level=None)
@@ -173,12 +166,17 @@ class Profile:
             )
         self.root_deck = self.col.decks.id(ROOT_DECK)
         self.default_deck = self.col.decks.id(ROOT_DECK + "::Geral")
-        if fresh:
-            configure_fsrs(self.col, self.root_deck)
+        if fresh or self.col.is_empty():
+            configure_anki(self.col, self.root_deck)
         self.model = self.col.models.by_name("Mnemo Phrase")
         self.library = PhraseLibrary(self.col, self.model)
         self.recover_pending()
         self.cleanup_transport()
+
+    @property
+    def engine(self):
+        scheduler = "fsrs" if self.col.get_config("fsrs", False) else "sm2"
+        return f"anki/{VERSION};scheduler={scheduler}"
 
     def close(self):
         self.col.close()
@@ -207,6 +205,7 @@ class Profile:
                 "id": str(d.id),
                 "name": d.name[len(prefix) :],
                 "speech": self.speech_settings(d.id),
+                "can_delete": d.id != self.default_deck,
             }
             for d in self.col.decks.all_names_and_ids()
             if d.name.startswith(prefix)
@@ -220,7 +219,45 @@ class Profile:
         if self.col.decks.by_name(full):
             raise Error(409, "conflict", "Deck already exists")
         did = self.col.decks.id(full)
-        return {"id": str(did), "name": name, "speech": self.speech_settings(did)}
+        return {
+            "id": str(did),
+            "name": name,
+            "speech": self.speech_settings(did),
+            "can_delete": did != self.default_deck,
+        }
+
+    def checked_deck_deletion(self, deck_id, confirm):
+        if confirm is not True:
+            raise Error(422, "validation_error", "Deletion must be confirmed")
+        did = self.deck(deck_id)
+        if did in (self.root_deck, self.default_deck):
+            raise Error(
+                409, "protected_deck", "The root and Geral decks cannot be deleted"
+            )
+        return did
+
+    def delete_deck(self, deck_id, confirm):
+        did = self.checked_deck_deletion(deck_id, confirm)
+        deck_ids = self.col.decks.deck_and_child_ids(did)
+        cards = self.col.db.list(
+            f"SELECT id FROM cards WHERE did IN ({self.library.placeholders(deck_ids)})",
+            *deck_ids,
+        )
+        # Anki owns deletion of descendant decks, notes, cards and review logs.
+        self.col.decks.remove([did])
+        for cid in cards:
+            self.meta.execute("DELETE FROM previews WHERE card_id=?", (cid,))
+        for deleted_id in deck_ids:
+            self.meta.execute(
+                "DELETE FROM speech_settings WHERE deck_id=?", (deleted_id,)
+            )
+        self.library = PhraseLibrary(self.col, self.model)
+        self.latest_review = None
+        return {
+            "deleted": True,
+            "deleted_deck_ids": [str(i) for i in deck_ids],
+            "deleted_cards": len(cards),
+        }
 
     def speech_settings(self, deck_id):
         row = self.meta.execute(
@@ -377,7 +414,7 @@ class Profile:
                 "learning": native.learning_count,
                 "review": native.review_count,
             },
-            "engine": ENGINE,
+            "engine": self.engine,
             "undo": self.undo_target(),
         }
 
@@ -410,7 +447,7 @@ class Profile:
             **self.library.summary(deck_ids),
             "next_review_at": min((due for due in future if due > now), default=None),
             "decks": self.decks(),
-            "engine": ENGINE,
+            "engine": self.engine,
         }
 
     def prepare_phrase(self, question, answer, deck_id=None, external_id=None):
@@ -589,7 +626,7 @@ class Profile:
             "card_id": str(card.id),
             "version": card.reps,
             "review_token": token,
-            "engine": ENGINE,
+            "engine": self.engine,
             "choices": [
                 {
                     "rating": name,
@@ -621,7 +658,7 @@ class Profile:
             "version": card.reps,
             "reviewed_at": timestamp(log[0] / 1000),
             "interval_seconds": row["interval_seconds"],
-            "engine": ENGINE,
+            "engine": self.engine,
             "card": self.card_data(card),
         }
 
@@ -635,7 +672,7 @@ class Profile:
         result = {
             "review_id": row["review_id"],
             "card": self.card_data(self.get_card(row["card_id"])),
-            "engine": ENGINE,
+            "engine": self.engine,
         }
         self.meta.execute("BEGIN IMMEDIATE")
         with self.meta:
@@ -867,6 +904,8 @@ class Profile:
             return self.replace_audio(**args)
         if operation == "decks":
             return self.decks()
+        if operation == "delete_deck":
+            return self.delete_deck(**args)
         if operation == "create_deck":
             return self.create_deck(args["name"])
         if operation == "list_phrases":
@@ -994,6 +1033,13 @@ class Backend:
             return export_collection(self, learner)
         if operation == "import_collection":
             return import_collection(self, learner, args["path"])
+        if operation == "delete_deck":
+            profile = self.profile(learner)
+            profile.recover_pending()
+            profile.checked_deck_deletion(args["deck_id"], args.get("confirm"))
+            backup = self.backups.create(self.close_profiles, "before_delete_deck")
+            result = self.profile(learner).dispatch(operation, args)
+            return {**result, "safety_backup": backup["id"]}
         if operation == "delete_note":
             self.profile(learner).checked_note(
                 args["note_id"], args["expected_revision"]

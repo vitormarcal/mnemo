@@ -562,3 +562,39 @@ test("a pending undo blocks subsequent answers until its result is recovered", a
     "Revisão 2 · 1 pendente",
   );
 });
+
+test("delete a deck requires confirmation and resets the persisted selection", async ({
+  page,
+}) => {
+  await open(page);
+  await expect(page.locator("#delete-deck-button")).toBeDisabled();
+  await page.locator("#new-deck-button").click();
+  await page.locator("#deck-name").fill("Remove me");
+  await page.locator("#save-deck").click();
+  await expect(page.locator("#deck-dialog")).toBeHidden();
+  const deckId = await page.locator("#deck-select").inputValue();
+  await add(page, "Phrase to remove");
+  await expect(page.locator("#phrase-count")).toHaveText("1");
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await page.locator("#delete-deck-button").click();
+  await expect(page.locator("#deck-select")).toHaveValue(deckId);
+  await expect(page.locator("#phrase-count")).toHaveText("1");
+  const deleted = page.waitForResponse(
+    (r) =>
+      r.request().method() === "DELETE" && r.url().endsWith(`/decks/${deckId}`),
+  );
+  page.once("dialog", (dialog) => {
+    expect(dialog.message()).toContain("sub-baralhos");
+    return dialog.accept();
+  });
+  await page.locator("#delete-deck-button").click();
+  expect((await deleted).ok()).toBeTruthy();
+  await expect(page.locator("#deck-select")).toHaveValue("");
+  await expect(page.locator("#phrase-count")).toHaveText("0");
+  await expect(
+    page.locator(`#deck-select option[value="${deckId}"]`),
+  ).toHaveCount(0);
+  await expect(page.locator("#delete-deck-button")).toBeDisabled();
+  await page.reload();
+  await expect(page.locator("#deck-select")).toHaveValue("");
+});

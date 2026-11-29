@@ -256,7 +256,7 @@ async fn real_anki_review_idempotency_and_concurrency() {
         None,
     )
     .await;
-    assert_eq!(preview["choices"][0]["interval_seconds"], 600);
+    assert_eq!(preview["choices"][0]["interval_seconds"], 60);
     assert!(preview["engine"].as_str().unwrap().starts_with("anki/"));
     let path = format!("/v1/learners/alice/cards/{id}/reviews");
     let body =
@@ -280,15 +280,14 @@ async fn real_anki_review_idempotency_and_concurrency() {
     assert_eq!(a.0, StatusCode::OK, "{:?}", a.1);
     assert_eq!(a, b);
     assert_eq!(a.1["version"], 1);
-    assert!(a.1["engine"].as_str().unwrap().contains("scheduler=fsrs"));
-    assert!(a.1["card"]["memory_state"]["stability"].as_f64().unwrap() > 0.0);
-    assert!((a.1["card"]["desired_retention"].as_f64().unwrap() - 0.9).abs() < 0.00001);
+    assert!(a.1["engine"].as_str().unwrap().contains("scheduler=sm2"));
+    assert!(a.1["card"]["memory_state"].is_null());
     let (status, _) = call(&app.router, "POST", &path, body, Some("stale-version")).await;
     assert_eq!(status, StatusCode::CONFLICT);
     let (_, history) = call(&app.router, "GET", &path, Value::Null, None).await;
     assert_eq!(history["items"].as_array().unwrap().len(), 1);
     assert_eq!(history["items"][0]["id"], a.1["review_id"]);
-    assert_eq!(history["items"][0]["interval"], -600);
+    assert_eq!(history["items"][0]["interval"], -60);
     let (_, bob) = call(
         &app.router,
         "GET",
@@ -333,18 +332,8 @@ async fn entire_deck_uses_native_queue_after_thirty_failures() {
             &format!("review-{attempt}"),
         )
         .await;
-        assert!(
-            result["engine"]
-                .as_str()
-                .unwrap()
-                .contains("scheduler=fsrs")
-        );
-        assert!(
-            result["card"]["memory_state"]["stability"]
-                .as_f64()
-                .unwrap()
-                > 0.0
-        );
+        assert!(result["engine"].as_str().unwrap().contains("scheduler=sm2"));
+        assert!(result["card"]["memory_state"].is_null());
         if attempt < 30 {
             assert_eq!(result["card"]["state"], "learning");
         } else {
@@ -537,6 +526,7 @@ async fn openapi_describes_all_existing_operations_and_their_client_contracts() 
         ("/v1/learners/{learner}/dashboard", "get"),
         ("/v1/learners/{learner}/decks", "get"),
         ("/v1/learners/{learner}/decks", "post"),
+        ("/v1/learners/{learner}/decks/{id}", "delete"),
         ("/v1/learners/{learner}/phrases", "get"),
         ("/v1/learners/{learner}/phrases", "post"),
         ("/v1/learners/{learner}/phrases/check", "post"),
@@ -1130,5 +1120,77 @@ async fn backup_download_restore_and_streamed_package_replace_roundtrip() {
     )
     .await;
     assert_eq!(note["content"]["question"], "Original");
+    app.close().await;
+}
+
+#[tokio::test]
+async fn delete_deck_requires_confirmation_and_preserves_other_decks() {
+    let app = App::new().await;
+    create(&app.router, "alice", "Keep this").await;
+    let (_, deck) = call(
+        &app.router,
+        "POST",
+        "/v1/learners/alice/decks",
+        json!({"name":"Remove this"}),
+        None,
+    )
+    .await;
+    assert_eq!(deck["can_delete"], true);
+    let id = deck["id"].as_str().unwrap();
+    let (_, phrase) = call(
+        &app.router,
+        "POST",
+        "/v1/learners/alice/phrases",
+        json!({"question":"Delete this","answer":"Apagar","deck_id":id}),
+        None,
+    )
+    .await;
+    let path = format!("/v1/learners/alice/decks/{id}");
+    let (status, _) = call(&app.router, "DELETE", &path, json!({"confirm":false}), None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = call(&app.router, "DELETE", &path, json!({}), None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, deleted) = call(&app.router, "DELETE", &path, json!({"confirm":true}), None).await;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    assert_eq!(deleted["deleted_cards"], 1);
+    assert!(
+        deleted["safety_backup"]
+            .as_str()
+            .unwrap()
+            .ends_with(".tar.gz")
+    );
+    let (status, _) = call(
+        &app.router,
+        "GET",
+        &format!(
+            "/v1/learners/alice/cards/{}",
+            phrase["card"]["id"].as_str().unwrap()
+        ),
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, dashboard) = call(
+        &app.router,
+        "GET",
+        "/v1/learners/alice/dashboard",
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(dashboard["phrases"], 1);
+    let geral = &dashboard["decks"][0];
+    assert_eq!(geral["can_delete"], false);
+    let (status, error) = call(
+        &app.router,
+        "DELETE",
+        &format!("/v1/learners/alice/decks/{}", geral["id"].as_str().unwrap()),
+        json!({"confirm":true}),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(error["error"]["code"], "protected_deck");
     app.close().await;
 }

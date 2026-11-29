@@ -5,7 +5,7 @@ use axum::{
     },
     http::{HeaderMap, StatusCode, request::Parts},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::de::DeserializeOwned;
@@ -30,6 +30,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/learners/{learner}/dashboard", get(dashboard))
         .route("/learners/{learner}/decks", get(decks).post(create_deck))
+        .route("/learners/{learner}/decks/{id}", delete(delete_deck))
         .route(
             "/learners/{learner}/phrases",
             post(create_phrase).get(list_phrases),
@@ -161,6 +162,27 @@ pub async fn create_deck(
                 .call("create_deck", Some(&learner), json!({"name":input.name}))
                 .await?,
         ),
+    ))
+}
+
+#[utoipa::path(delete,path="/v1/learners/{learner}/decks/{id}",params(("learner"=String,Path),("id"=String,Path)),request_body=DeleteDeck,responses((status=200,body=DeletedDeck),(status=401,body=crate::error::ErrorBody),(status=404,body=crate::error::ErrorBody),(status=409,body=crate::error::ErrorBody),(status=422,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+pub async fn delete_deck(
+    State(state): State<AppState>,
+    ApiPath((learner, id)): ApiPath<(String, String)>,
+    ApiJson(input): ApiJson<DeleteDeck>,
+) -> Result<Json<DeletedDeck>, ApiError> {
+    if !input.confirm {
+        return Err(ApiError::validation("Deletion must be confirmed"));
+    }
+    Ok(Json(
+        state
+            .engine
+            .call(
+                "delete_deck",
+                Some(&learner),
+                json!({"deck_id":id,"confirm":true}),
+            )
+            .await?,
     ))
 }
 

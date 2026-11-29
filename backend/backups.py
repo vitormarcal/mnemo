@@ -65,8 +65,8 @@ def validate_profile(folder):
     try:
         collection = Collection(str(folder / "collection.anki2"))
         model = collection.models.by_name("Mnemo Phrase")
-        if not collection.get_config("fsrs", False) or not model:
-            raise ValueError("Not an FSRS Mnemo collection")
+        if not model:
+            raise ValueError("Not a Mnemo collection")
         if (
             not {"Question", "Answer", "Audio", "ExternalId"}.issubset(
                 collection.models.field_map(model)
@@ -112,7 +112,7 @@ def validate_profile(folder):
         raise Error(
             422,
             "invalid_archive",
-            "Use an FSRS collection exported from Mnemo, with its note type and decks preserved",
+            "Use a collection exported from Mnemo, with its note type and decks preserved",
         ) from error
     finally:
         if collection:

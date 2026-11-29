@@ -42,7 +42,8 @@ try:
     config["new"]["perDay"] = 1
     profile.col.decks.update_config(config)
     first = answer(one, "easy", "day-one")
-    assert first["card"]["memory_state"]["stability"] > 0
+    assert first["card"]["state"] == "review"
+    assert first["card"]["memory_state"] is None
     assert not backend.call("queue", "study", {})["items"], (
         "New-card daily limit must apply"
     )
@@ -56,9 +57,12 @@ try:
     second = answer(two, "again", "learning")
     assert second["card"]["state"] == "learning"
     set_time(cutoff + 60 + 11 * 60)
+    learning = answer(two, "good", "second-learning-step")
+    assert learning["card"]["state"] == "learning"
+    set_time(cutoff + 60 + 22 * 60)
     graduated = answer(two, "good", "graduate")
     assert graduated["card"]["state"] == "review"
-    old_memory = graduated["card"]["memory_state"]
+    old_version = graduated["card"]["version"]
     # A real wall-clock jump also changes SystemTime inside Anki's Rust backend.
     set_time(cutoff + 60 + 60 * 86400)
     backend.close_profiles()
@@ -66,10 +70,10 @@ try:
     assert queue["counts"]["review"] == 2
     overdue = answer(two, "again", "overdue")
     assert overdue["card"]["state"] == "relearning"
-    assert overdue["card"]["memory_state"] != old_memory
+    assert overdue["card"]["version"] == old_version + 1
     assert overdue["interval_seconds"] == 600
     assert overdue["card"]["lapses"] == 1
-    assert len(backend.call("history", "study", {"card_id": two})["items"]) == 3
+    assert len(backend.call("history", "study", {"card_id": two})["items"]) == 4
     backup = backend.call("backup_create", None, {})
     backend.call("backup_restore", None, {"id": backup["id"]})
     assert (

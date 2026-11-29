@@ -54,39 +54,48 @@ class AnkiBackendTests(unittest.TestCase):
             "SELECT id,ease,ivl FROM revlog WHERE cid=?", int(card)
         )
         self.assertEqual(str(log[0]), result["review_id"])
-        self.assertEqual(log[1:], [1, -600])
+        self.assertEqual(log[1:], [1, -60])
         self.assertEqual(self.call("queue")["items"][0]["card"]["id"], card)
 
-    def test_fsrs_is_enabled_and_memory_state_survives_restart(self):
+    def test_desktop_preset_and_native_first_review_intervals(self):
         phrase = self.phrase()
         profile = self.backend.profiles["pessoal"]
         settings = profile.col.decks.get_deck_configs_for_update(profile.default_deck)
-        self.assertTrue(settings.fsrs)
+        self.assertFalse(settings.fsrs)
         config = profile.col.decks.config_dict_for_deck_id(profile.default_deck)
-        self.assertAlmostEqual(config["desiredRetention"], 0.9)
-        self.assertEqual(config["new"]["delays"], [10])
+        self.assertEqual(config["new"]["delays"], [1, 10])
         self.assertEqual(config["lapse"]["delays"], [10])
-        self.assertIsNone(phrase["card"]["memory_state"])
-        result = self.answer(phrase["card"]["id"], "again", "fsrs-answer")
-        memory = result["card"]["memory_state"]
-        self.assertGreater(memory["stability"], 0)
-        self.assertTrue(1 <= memory["difficulty"] <= 10)
-        self.assertAlmostEqual(result["card"]["desired_retention"], 0.9, places=6)
-        self.assertIn("scheduler=fsrs", result["engine"])
+        self.assertEqual(config["new"]["ints"], [1, 4, 0])
+        self.assertEqual(config["new"]["perDay"], 100)
+        self.assertEqual(config["rev"]["perDay"], 500)
+        self.assertEqual(config["new"]["initialFactor"], 2500)
+        preview = self.call("preview", card_id=phrase["card"]["id"])
+        self.assertEqual(
+            [c["interval_seconds"] for c in preview["choices"][:3]], [60, 330, 600]
+        )
+        self.assertEqual(
+            [c["label"] for c in preview["choices"][:3]], ["<1m", "<6m", "<10m"]
+        )
+        # Easy is configured as four days; Anki's native fuzz still applies.
+        self.assertTrue(
+            3 * 86400 <= preview["choices"][3]["interval_seconds"] <= 5 * 86400
+        )
+        result = self.answer(phrase["card"]["id"], "again", "desktop-answer")
+        self.assertIsNone(result["card"]["memory_state"])
+        self.assertIn("scheduler=sm2", result["engine"])
         self.backend.close()
         self.backend = Backend(self.directory.name)
         reopened = self.call("card", card_id=phrase["card"]["id"])
-        self.assertEqual(reopened["memory_state"], memory)
         self.assertEqual(reopened["version"], 1)
+        self.assertIsNone(reopened["memory_state"])
 
-    def test_legacy_collection_is_rejected_instead_of_claiming_fsrs(self):
+    def test_nonempty_collection_keeps_native_scheduler_configuration(self):
         self.phrase()
-        self.backend.profiles["pessoal"].col.set_config("fsrs", False)
+        self.backend.profiles["pessoal"].col.set_config("fsrs", True)
         self.backend.close()
         self.backend = Backend(self.directory.name)
-        with self.assertRaises(Error) as legacy:
-            self.call("dashboard")
-        self.assertEqual(legacy.exception.code, "legacy_scheduler")
+        self.assertIn("scheduler=fsrs", self.call("dashboard")["engine"])
+        self.assertEqual(self.backend.backups.list(), [])
 
     def test_duplicate_phrase_across_decks_is_rejected_before_media_write(self):
         self.phrase("Hello   world!")
