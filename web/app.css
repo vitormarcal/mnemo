@@ -1713,3 +1713,71 @@ body:not(.library-page) .stat {
     width: 100%;
   }
 }
+
+.statistics-calendar {
+  margin-bottom: 24px;
+}
+.statistics-calendar-navigation {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+}
+.statistics-calendar-navigation button {
+  font-size: 20px;
+  padding: 6px 12px;
+}
+.statistics-calendar-scroll {
+  overflow-x: auto;
+  margin: 22px 0 12px;
+}
+.statistics-calendar svg {
+  width: 100%;
+  min-width: 760px;
+  height: auto;
+}
+.calendar-day {
+  cursor: pointer;
+}
+.calendar-day:focus,
+.calendar-day:hover {
+  stroke: #253e35;
+  stroke-width: 2px;
+  outline: none;
+}
+.calendar-level-0 {
+  fill: #edf1ef;
+  background: #edf1ef;
+}
+.calendar-level-1 {
+  fill: #c6e7d8;
+  background: #c6e7d8;
+}
+.calendar-level-2 {
+  fill: #88c9ad;
+  background: #88c9ad;
+}
+.calendar-level-3 {
+  fill: #409d80;
+  background: #409d80;
+}
+.calendar-level-4 {
+  fill: #256650;
+  background: #256650;
+}
+.calendar-future {
+  opacity: 0.35;
+}
+.statistics-calendar-legend {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: #77818b;
+}
+.statistics-calendar-legend span[aria-hidden] {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+}

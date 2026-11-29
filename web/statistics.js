@@ -142,6 +142,164 @@
     }));
   }
 
+  function calendar(data) {
+    const section = panel("Calendário");
+    section.id = "statistics-calendar";
+    section.classList.add("statistics-calendar");
+    const dayMillis = 86400000;
+    const today = Date.parse(`${data.today}T00:00:00Z`);
+    const currentYear = new Date(today).getUTCFullYear();
+    const counts = new Map(
+      Object.entries(data.reviews).map(([offset, count]) => [
+        today + Number(offset) * dayMillis,
+        number(count),
+      ]),
+    );
+    const first = Math.min(today, ...counts.keys());
+    const firstYear = new Date(first).getUTCFullYear();
+    let year = currentYear;
+    const navigation = element("div", "statistics-calendar-navigation");
+    const previous = element("button", "text-button", "←");
+    previous.type = "button";
+    previous.setAttribute("aria-label", "Ano anterior");
+    const yearLabel = element("strong");
+    yearLabel.id = "statistics-calendar-year";
+    yearLabel.setAttribute("aria-live", "polite");
+    const next = element("button", "text-button", "→");
+    next.type = "button";
+    next.setAttribute("aria-label", "Próximo ano");
+    navigation.append(previous, yearLabel, next);
+    const summary = element("p", "statistics-caption");
+    summary.id = "statistics-calendar-summary";
+    const wrap = element("div", "statistics-calendar-scroll");
+    const detail = element("p", "statistics-caption");
+    detail.id = "statistics-calendar-detail";
+    detail.setAttribute("role", "status");
+    const legend = element("div", "statistics-calendar-legend");
+    legend.append(element("span", "", "Menos"));
+    for (let level = 0; level <= 4; level++) {
+      const swatch = element("span", `calendar-level-${level}`);
+      swatch.setAttribute("aria-hidden", "true");
+      legend.append(swatch);
+    }
+    legend.append(element("span", "", "Mais"));
+    section.append(navigation, summary, wrap, detail, legend);
+    const dateLabel = new Intl.DateTimeFormat("pt-BR", {
+      dateStyle: "long",
+      timeZone: "UTC",
+    });
+    function draw() {
+      yearLabel.textContent = year;
+      previous.disabled = year <= firstYear;
+      next.disabled = year >= currentYear;
+      const start = Date.UTC(year, 0, 1);
+      const end = Date.UTC(year + 1, 0, 1);
+      const weekday = new Date(start).getUTCDay();
+      const cells = [];
+      const peak = Math.max(
+        1,
+        ...Array.from(counts, ([day, count]) =>
+          day >= start && day < end ? count : 0,
+        ),
+      );
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", "0 0 980 148");
+      svg.setAttribute("width", "980");
+      svg.setAttribute("height", "148");
+      svg.setAttribute("role", "group");
+      svg.setAttribute("aria-label", `Calendário de revisões de ${year}`);
+      function make(tag, attrs, text) {
+        const node = document.createElementNS(svg.namespaceURI, tag);
+        for (const [key, value] of Object.entries(attrs))
+          node.setAttribute(key, value);
+        if (text !== undefined) node.textContent = text;
+        svg.append(node);
+        return node;
+      }
+      ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"].forEach(
+        (label, index) => make("text", { x: 0, y: 38 + index * 17 }, label),
+      );
+      let total = 0;
+      let studied = 0;
+      for (let day = start, index = 0; day < end; day += dayMillis, index++) {
+        const date = new Date(day);
+        const column = Math.floor((index + weekday) / 7);
+        const row = date.getUTCDay();
+        if (date.getUTCDate() === 1) {
+          make(
+            "text",
+            { x: 36 + column * 17, y: 15 },
+            new Intl.DateTimeFormat("pt-BR", {
+              month: "short",
+              timeZone: "UTC",
+            }).format(date),
+          );
+        }
+        const count = counts.get(day) || 0;
+        total += count;
+        if (count) studied++;
+        const future = day > today;
+        const level = count ? Math.max(1, Math.ceil((4 * count) / peak)) : 0;
+        const label = `${dateLabel.format(date)}: ${format(count)} ${count === 1 ? "revisão" : "revisões"}${future ? " (dia futuro)" : ""}`;
+        const cell = make("rect", {
+          x: 36 + column * 17,
+          y: 26 + row * 17,
+          width: 13,
+          height: 13,
+          rx: 2,
+          class: `calendar-day calendar-level-${level}${future ? " calendar-future" : ""}`,
+          "data-date": date.toISOString().slice(0, 10),
+          "data-count": count,
+          "aria-label": label,
+          role: "img",
+          tabindex: day === Math.min(today, end - dayMillis) ? 0 : -1,
+        });
+        const title = document.createElementNS(svg.namespaceURI, "title");
+        title.textContent = label;
+        cell.append(title);
+        const show = () => {
+          detail.textContent = label;
+        };
+        cell.addEventListener("mouseenter", show);
+        cell.addEventListener("click", () => {
+          cell.focus();
+          show();
+        });
+        cell.addEventListener("focus", () => {
+          for (const other of cells) other.setAttribute("tabindex", -1);
+          cell.setAttribute("tabindex", 0);
+          show();
+        });
+        cell.addEventListener("keydown", (event) => {
+          const step = {
+            ArrowLeft: -7,
+            ArrowRight: 7,
+            ArrowUp: -1,
+            ArrowDown: 1,
+          }[event.key];
+          if (step === undefined) return;
+          event.preventDefault();
+          cells[Math.max(0, Math.min(cells.length - 1, index + step))].focus();
+        });
+        cells.push(cell);
+      }
+      summary.textContent = `${format(total)} ${total === 1 ? "revisão" : "revisões"} em ${format(studied)} ${studied === 1 ? "dia de estudo" : "dias de estudo"} em ${year}.`;
+      detail.textContent =
+        "Selecione um dia para ver as revisões. Use as setas do teclado para navegar.";
+      wrap.replaceChildren(svg);
+    }
+    previous.addEventListener("click", () => {
+      year--;
+      draw();
+    });
+    next.addEventListener("click", () => {
+      year++;
+      draw();
+    });
+    draw();
+    return section;
+  }
+
   function render(data) {
     const g = data.graphs;
     const root = $("statistics-content");
@@ -179,7 +337,7 @@
       item.append(element("span", "", label), strong);
       summary.append(item);
     }
-    root.append(summary);
+    root.append(summary, calendar(data.calendar));
     const grid = element("div", "statistics-grid");
     const history = points(g.reviews.count, pastLabel, reviewTotal).filter(
       (point) => !data.days || point.x >= -data.days,

@@ -346,7 +346,14 @@ pub struct StatisticsQuery {
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct Statistics {
+    pub calendar: StatisticsCalendar,
     pub engine: String,
     pub days: u32,
     pub graphs: serde_json::Value,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct StatisticsCalendar {
+    pub today: String,
+    pub reviews: std::collections::HashMap<String, u32>,
 }

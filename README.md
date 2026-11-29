@@ -133,14 +133,20 @@ pelo backend oficial do Anki, sem consultar outro banco nem alterar o agendament
 Há filtros por perfil, baralho (incluindo sub-baralhos) e períodos de 30, 90 e
 365 dias ou todo o histórico. A home continua dedicada à revisão.
 
-Inclui resumo de hoje, histórico de revisões, previsão dos próximos 30 dias,
+Inclui resumo de hoje, calendário anual de atividade, histórico de revisões,
+previsão dos próximos 30 dias,
 distribuição dos cartões (incluindo suspensos/enterrados), avaliações, retenção,
 intervalos, cartões adicionados e horários de estudo. Coleções SM-2 mostram
 facilidade; coleções FSRS também mostram as estimativas nativas de memória.
+O calendário usa todo o histórico do perfil/baralho, independentemente do filtro
+de período dos demais gráficos, com navegação entre anos. A intensidade de cada
+quadrado indica o número de revisões do dia; toque, passe o mouse ou use as setas
+do teclado para consultar os valores. As datas seguem a virada do dia do Anki
+no servidor.
 Os gráficos oferecem os valores em **Ver dados**. Sem histórico, os percentuais
 ficam como `—`, em vez de sugerirem uma retenção de zero.
 
-`GET /v1/learners/{learner}/statistics?days=30&deck_id=...` devolve `engine`, `days`
+`GET /v1/learners/{learner}/statistics?days=30&deck_id=...` devolve `engine`, `days`, `calendar`
 e `graphs`, com os campos nativos serializados do protobuf do Anki. Contadores de
 hoje e de retenção seguem a virada do dia do Anki no fuso do servidor. A previsão
 mostra cartões já agendados, não uma promessa da fila futura nem novos cartões

@@ -1,4 +1,5 @@
 import tempfile
+import time
 import unittest
 
 from google.protobuf.json_format import MessageToDict
@@ -73,6 +74,32 @@ class StatisticsTests(unittest.TestCase):
         with self.assertRaises(Error) as invalid:
             self.call("statistics", deck_id="999999999999999")
         self.assertEqual(invalid.exception.status, 404)
+
+    def test_calendar_keeps_old_reviews_outside_the_graph_period(self):
+        phrase = self.call("create_phrase", question="Past", answer="Passado")
+        cid = phrase["card"]["id"]
+        preview = self.call("preview", card_id=cid)
+        self.call(
+            "review",
+            card_id=cid,
+            rating="easy",
+            expected_version=0,
+            review_token=preview["review_token"],
+            key="past-review",
+        )
+        profile = self.backend.profile("study")
+        profile.col.db.execute(
+            "update revlog set id = ?", int((time.time() - 400 * 86400) * 1000)
+        )
+        result = self.call("statistics", days=30)
+        self.assertEqual(sum(result["calendar"]["reviews"].values()), 1)
+        self.assertTrue(any(int(day) < -365 for day in result["calendar"]["reviews"]))
+        self.assertEqual(result["graphs"]["today"]["answer_count"], 0)
+        self.assertRegex(result["calendar"]["today"], r"^\d{4}-\d{2}-\d{2}$")
+        empty = self.backend.call("statistics", "other", {"days": 30})
+        self.assertEqual(sum(empty["calendar"]["reviews"].values()), 0)
+        all_time = self.call("statistics", days=0)
+        self.assertEqual(all_time["calendar"], result["calendar"])
 
     def test_empty_periods_and_inactive_cards(self):
         for days in [0, 30, 90, 365]:

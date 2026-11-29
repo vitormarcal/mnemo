@@ -20,7 +20,7 @@ import sys
 import time
 import traceback
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
@@ -468,9 +468,26 @@ class Profile:
         # Native did: matches only that deck, so explicitly include descendants.
         search = "(" + " OR ".join(f"did:{did}" for did in deck_ids) + ")"
         graphs = self.col._backend.graphs(search=search, days=days)
+        calendar_graphs = (
+            graphs if days == 0 else self.col._backend.graphs(search=search, days=0)
+        )
+        # Graph offsets use Anki's study day, which can roll over after midnight.
+        study_date = (
+            datetime.fromtimestamp(self.col.sched.day_cutoff).date() - timedelta(days=1)
+        ).isoformat()
         return {
             "engine": self.engine,
             "days": days,
+            "calendar": {
+                "today": study_date,
+                "reviews": {
+                    str(day): sum(
+                        getattr(counts, key)
+                        for key in ("learn", "relearn", "young", "mature", "filtered")
+                    )
+                    for day, counts in calendar_graphs.reviews.count.items()
+                },
+            },
             "graphs": MessageToDict(
                 graphs,
                 preserving_proto_field_name=True,
