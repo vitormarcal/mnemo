@@ -1,6 +1,7 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
+const isStatisticsPage = location.pathname === "/estatisticas";
 const isLibraryPage = location.pathname === "/frases";
 const ratings = ["again", "hard", "good", "easy"];
 const canSpeak =
@@ -193,8 +194,11 @@ function toast(message) {
 function show(screen) {
   state.screen = screen;
   for (const name of ["dashboard", "study", "completion"])
-    $(name).hidden = screen !== name || (name === "dashboard" && isLibraryPage);
+    $(name).hidden =
+      screen !== name ||
+      (name === "dashboard" && (isLibraryPage || isStatisticsPage));
   $("library-page").hidden = screen !== "dashboard" || !isLibraryPage;
+  $("statistics-page").hidden = screen !== "dashboard" || !isStatisticsPage;
   if (screen === "dashboard") {
     document.body.classList.remove("focus");
     updateFocusButtons();
@@ -435,6 +439,8 @@ async function loadDashboard({ quiet = false, refreshLibrary = true } = {}) {
         ? `Próxima revisão: ${new Date(data.next_review_at).toLocaleString("pt-BR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`
         : "";
     if (refreshLibrary && isLibraryPage) await loadLibrary();
+    if (isStatisticsPage)
+      window.dispatchEvent(new Event("mnemo:statistics-refresh"));
   } catch (error) {
     if (
       learner === state.learner &&
@@ -1275,9 +1281,13 @@ $("phrase-dialog").addEventListener("cancel", (event) => {
   if (phraseSaving) event.preventDefault();
 });
 document.body.classList.toggle("library-page", isLibraryPage);
+document.body.classList.toggle("statistics-page", isStatisticsPage);
 for (const link of document.querySelectorAll(".primary-nav a")) {
   if (new URL(link.href).pathname === location.pathname)
     link.setAttribute("aria-current", "page");
+}
+if (isStatisticsPage) {
+  $("statistics-deck-filter").append(document.querySelector(".deck-toolbar"));
 }
 if (isLibraryPage) {
   $("library-actions").append(

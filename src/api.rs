@@ -29,6 +29,7 @@ pub fn routes() -> Router<AppState> {
             axum::routing::patch(deck_speech),
         )
         .route("/learners/{learner}/dashboard", get(dashboard))
+        .route("/learners/{learner}/statistics", get(statistics))
         .route("/learners/{learner}/decks", get(decks).post(create_deck))
         .route("/learners/{learner}/decks/{id}", delete(delete_deck))
         .route(
@@ -130,6 +131,30 @@ pub async fn dashboard(
                 "dashboard",
                 Some(&learner),
                 json!({"deck_id":query.deck_id}),
+            )
+            .await?,
+    ))
+}
+
+#[utoipa::path(get,path="/v1/learners/{learner}/statistics",params(("learner"=String,Path),("deck_id"=Option<String>,Query),("days"=Option<u32>,Query)),responses((status=200,body=Statistics),(status=400,body=crate::error::ErrorBody),(status=401,body=crate::error::ErrorBody),(status=404,body=crate::error::ErrorBody),(status=422,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+pub async fn statistics(
+    State(state): State<AppState>,
+    ApiPath(learner): ApiPath<String>,
+    ApiQuery(query): ApiQuery<StatisticsQuery>,
+) -> Result<Json<Statistics>, ApiError> {
+    let days = query.days.unwrap_or(30);
+    if ![0, 30, 90, 365].contains(&days) {
+        return Err(ApiError::validation(
+            "Statistics period must be 0, 30, 90 or 365 days",
+        ));
+    }
+    Ok(Json(
+        state
+            .engine
+            .call(
+                "statistics",
+                Some(&learner),
+                json!({"deck_id":query.deck_id,"days":days}),
             )
             .await?,
     ))

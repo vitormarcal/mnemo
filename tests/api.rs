@@ -524,6 +524,7 @@ async fn openapi_describes_all_existing_operations_and_their_client_contracts() 
         ("/v1/learners/{learner}/notes/{id}/audio", "post"),
         ("/v1/engine", "get"),
         ("/v1/learners/{learner}/dashboard", "get"),
+        ("/v1/learners/{learner}/statistics", "get"),
         ("/v1/learners/{learner}/decks", "get"),
         ("/v1/learners/{learner}/decks", "post"),
         ("/v1/learners/{learner}/decks/{id}", "delete"),
@@ -1221,5 +1222,72 @@ async fn explanations_are_separate_in_http_content_and_preserved_on_edits() {
         json!({"question":"Far East","answer":"Extremo Oriente","explanation":"","expected_revision":edited["revision"]}), None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(cleared["content"]["explanation"], "");
+    app.close().await;
+}
+
+#[tokio::test]
+async fn native_statistics_are_scoped_validated_and_exposed_in_openapi() {
+    let app = App::new().await;
+    let phrase = create(&app.router, "alice", "Statistics").await;
+    answer(
+        &app.router,
+        phrase["card"]["id"].as_str().unwrap(),
+        "easy",
+        "stats-review",
+    )
+    .await;
+    let (status, stats) = call(
+        &app.router,
+        "GET",
+        "/v1/learners/alice/statistics?days=30",
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{stats}");
+    assert_eq!(stats["graphs"]["today"]["answer_count"], 1);
+    let (_, other) = call(
+        &app.router,
+        "GET",
+        "/v1/learners/bob/statistics?days=0",
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(other["graphs"]["today"]["answer_count"], 0);
+    for (query, expected, code) in [
+        (
+            "days=7",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_error",
+        ),
+        ("days=-1", StatusCode::BAD_REQUEST, "invalid_query"),
+        ("days=invalid", StatusCode::BAD_REQUEST, "invalid_query"),
+    ] {
+        let (status, error) = call(
+            &app.router,
+            "GET",
+            &format!("/v1/learners/alice/statistics?{query}"),
+            Value::Null,
+            None,
+        )
+        .await;
+        assert_eq!(status, expected, "{query}: {error}");
+        assert_eq!(error["error"]["code"], code);
+    }
+    let (_, doc) = call(&app.router, "GET", "/openapi.json", Value::Null, None).await;
+    let operation = &doc["paths"]["/v1/learners/{learner}/statistics"]["get"];
+    for status in ["200", "400", "401", "404", "422"] {
+        assert!(operation["responses"].get(status).is_some(), "{status}");
+    }
+    let (status, _) = call(
+        &app.router,
+        "GET",
+        "/v1/learners/alice/statistics?deck_id=999999999999999",
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     app.close().await;
 }

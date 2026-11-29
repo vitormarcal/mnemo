@@ -337,3 +337,16 @@ pub struct DeletedDeck {
     pub deleted_cards: usize,
     pub safety_backup: String,
 }
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct StatisticsQuery {
+    pub deck_id: Option<String>,
+    pub days: Option<u32>,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct Statistics {
+    pub engine: String,
+    pub days: u32,
+    pub graphs: serde_json::Value,
+}

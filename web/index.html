@@ -19,6 +19,7 @@
     <script src="/assets/speech.js" defer></script>
     <script src="/assets/app.js" defer></script>
     <script src="/assets/manage.js" defer></script>
+    <script src="/assets/statistics.js" defer></script>
   </head>
   <body>
     <header class="site-header">
@@ -29,6 +30,7 @@
       >
       <nav class="primary-nav" aria-label="Navegação principal">
         <a href="/">Revisar</a><a href="/frases">Frases</a>
+        <a href="/estatisticas">Estatísticas</a>
       </nav>
       <button
         id="profile-button"
@@ -140,6 +142,26 @@
           </button>
         </div>
       </section>
+    </main>
+
+    <main id="statistics-page" class="dashboard" hidden>
+      <div class="page-intro">
+        <h1>Estatísticas</h1>
+        <div id="statistics-deck-filter"></div>
+      </div>
+      <div class="statistics-toolbar">
+        <label for="statistics-period">Período</label>
+        <select id="statistics-period">
+          <option value="30">Últimos 30 dias</option>
+          <option value="90">Últimos 90 dias</option>
+          <option value="365">Último ano</option>
+          <option value="0">Todo o histórico</option>
+        </select>
+        <button id="statistics-refresh" class="text-button">Atualizar</button>
+      </div>
+      <p id="statistics-error" class="notice error" role="alert" hidden></p>
+      <p id="statistics-loading" role="status">Carregando estatísticas…</p>
+      <div id="statistics-content" aria-busy="true"></div>
     </main>
 
     <main id="study" class="study" hidden>

@@ -28,6 +28,7 @@ from anki.collection import Collection
 from anki.errors import NotFoundError
 from anki.notes import NoteFieldsCheckResult
 from anki.scheduler.v3 import SchedulingStates
+from google.protobuf.json_format import MessageToDict
 
 if __package__:
     from .backups import Backups
@@ -454,6 +455,27 @@ class Profile:
         return {
             "items": [self.phrase(self.get_card(cid)) for cid in ids[:limit]],
             "next_cursor": str(ids[limit - 1]) if len(ids) > limit else None,
+        }
+
+    def statistics(self, deck_id=None, days=30):
+        if isinstance(days, bool) or days not in (0, 30, 90, 365):
+            raise Error(
+                422,
+                "validation_error",
+                "Statistics period must be 0, 30, 90 or 365 days",
+            )
+        deck_ids = self.deck_ids(deck_id)
+        # Native did: matches only that deck, so explicitly include descendants.
+        search = "(" + " OR ".join(f"did:{did}" for did in deck_ids) + ")"
+        graphs = self.col._backend.graphs(search=search, days=days)
+        return {
+            "engine": self.engine,
+            "days": days,
+            "graphs": MessageToDict(
+                graphs,
+                preserving_proto_field_name=True,
+                always_print_fields_with_no_presence=True,
+            ),
         }
 
     def dashboard(self, deck_id=None):
@@ -946,6 +968,8 @@ class Profile:
             return self.create_deck(args["name"])
         if operation == "list_phrases":
             return self.list_phrases(**args)
+        if operation == "statistics":
+            return self.statistics(**args)
         if operation == "dashboard":
             return self.dashboard(args.get("deck_id"))
         if operation == "queue":

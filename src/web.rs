@@ -21,6 +21,19 @@ pub fn routes(state: AppState) -> Router<AppState> {
             get(|| async { Html(include_str!("../web/index.html")) }),
         )
         .route(
+            "/estatisticas",
+            get(|| async { Html(include_str!("../web/index.html")) }),
+        )
+        .route(
+            "/assets/statistics.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    include_str!("../web/statistics.js"),
+                )
+            }),
+        )
+        .route(
             "/assets/app.css",
             get(|| async {
                 (
