@@ -166,7 +166,7 @@
         aria-busy="false"
       >
         <div class="question-line">
-          <kbd class="audio-shortcut" hidden>R</kbd
+          <kbd class="audio-shortcut">R</kbd
           ><button
             id="audio-button"
             class="audio-button"
@@ -190,7 +190,7 @@
         </div>
         <div id="study-error" class="notice error" role="alert" hidden></div>
         <button id="reveal-button" class="button primary reveal-button">
-          Mostrar resposta
+          <kbd>Espaço</kbd> Mostrar resposta
         </button>
         <div id="ratings" class="ratings" hidden>
           <button
@@ -198,28 +198,31 @@
             data-rating="again"
             title="Não lembrei a resposta"
           >
-            <span>Errei</span><small data-interval="again">…</small>
+            <span><kbd>1</kbd> Errei</span
+            ><small data-interval="again">…</small>
           </button>
           <button
             class="rating hard"
             data-rating="hard"
             title="Lembrei a resposta com esforço"
           >
-            <span>Difícil</span><small data-interval="hard">…</small>
+            <span><kbd>2</kbd> Difícil</span
+            ><small data-interval="hard">…</small>
           </button>
           <button
             class="rating good"
             data-rating="good"
             title="Lembrei a resposta"
           >
-            <span>Bom</span><small data-interval="good">…</small>
+            <span><kbd>3</kbd><kbd class="space-shortcut">Espaço</kbd> Bom</span
+            ><small data-interval="good">…</small>
           </button>
           <button
             class="rating easy"
             data-rating="easy"
             title="Lembrei sem esforço"
           >
-            <span>Fácil</span><small data-interval="easy">…</small>
+            <span><kbd>4</kbd> Fácil</span><small data-interval="easy">…</small>
           </button>
         </div>
         <button id="retry-preview" class="text-button" hidden>
