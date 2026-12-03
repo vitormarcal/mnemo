@@ -440,7 +440,7 @@ test("completed tracks support ordering and a higher goal keeps playback running
   await expect(page.locator("#playlist-completed")).toBeHidden();
 });
 
-test("playlist shows ten at a time even after shuffle loads metadata, and refresh starts at the first track", async ({
+test("playlist shows ten at a time and shuffle does not fetch extra tracks, and refresh starts at the first track", async ({
   page,
 }) => {
   const { base, headers } = await setup(page, 8);
@@ -483,7 +483,7 @@ test("playlist shows ten at a time even after shuffle loads metadata, and refres
   expect(queries).toHaveLength(1);
   expect(new URL(queries[0]).searchParams.get("limit")).toBe("10");
   await page.locator("#playlist-shuffle").click();
-  await expect.poll(() => queries.length).toBe(3);
+  expect(queries).toHaveLength(1);
   await expect(page.locator(".playlist-track")).toHaveCount(10);
   await page
     .getByRole("button", { name: "Carregar mais 10", exact: true })
@@ -520,3 +520,75 @@ test("refresh resets the player to the top track instead of the last played one"
       .evaluate((a) => a.paused && !a.getAttribute("src")),
   ).toBe(true);
 });
+
+for (const random of [false, true]) {
+  test(`player stops after ten explicitly loaded tracks${random ? " in shuffle mode" : ""}`, async ({
+    page,
+  }) => {
+    const { base, headers } = await setup(page, 0.4);
+    for (let index = 0; index < 10; index++) {
+      const response = await page.request.post(`${base}/phrases/upload`, {
+        headers,
+        multipart: {
+          question: `Queue audio ${index}`,
+          answer: "Tradução",
+          audio: { name: "test.wav", mimeType: "audio/wav", buffer: wav(0.4) },
+        },
+      });
+      expect(response.ok()).toBeTruthy();
+    }
+    const requests = [];
+    page.on("request", (r) => {
+      if (r.method() === "GET" && r.url().includes("/playlist?"))
+        requests.push(r.url());
+    });
+    await page.reload();
+    await expect(page.locator(".playlist-track")).toHaveCount(10);
+    const read = async () =>
+      (
+        await (
+          await page.request.get(`${base}/playlist?limit=100`, { headers })
+        ).json()
+      ).items;
+    const hidden = (await read()).slice(10).map((t) => t.note_id);
+    if (random) await page.locator("#playlist-shuffle").click();
+    await page.locator(".playlist-track-play").first().click();
+    await expect
+      .poll(async () => (await read()).reduce((n, t) => n + t.plays, 0), {
+        timeout: 20000,
+      })
+      .toBe(10);
+    await expect
+      .poll(() =>
+        page.locator("#playlist-audio").evaluate((a) => a.paused && a.ended),
+      )
+      .toBe(true);
+    await expect(page.locator("#playlist-playback-status")).toContainText(
+      "Fim dos áudios carregados",
+    );
+    expect(requests).toHaveLength(1);
+    const stopped = await read();
+    expect(
+      stopped
+        .filter((t) => hidden.includes(t.note_id))
+        .every((t) => t.plays === 0),
+    ).toBe(true);
+    expect(stopped.filter((t) => t.plays === 1)).toHaveLength(10);
+    await page
+      .getByRole("button", { name: "Carregar mais 2", exact: true })
+      .click();
+    await expect(page.locator(".playlist-track")).toHaveCount(12);
+    await expect(page.locator("#playlist-playback-status")).toBeHidden();
+    await page.locator(".playlist-track-play").nth(10).click();
+    await expect
+      .poll(async () => (await read()).reduce((n, t) => n + t.plays, 0), {
+        timeout: 10000,
+      })
+      .toBe(12);
+    await expect
+      .poll(() =>
+        page.locator("#playlist-audio").evaluate((a) => a.paused && a.ended),
+      )
+      .toBe(true);
+  });
+}

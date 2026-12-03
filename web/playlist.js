@@ -82,6 +82,7 @@
   dragStatus.setAttribute("role", "status");
   $("playlist-tracks").before(instructions, dragStatus);
   let activeDrag = null;
+  const shufflePlayed = new Set();
   async function commitMove(row, track, token) {
     const rows = [...row.parentElement.children];
     const position = rows.indexOf(row);
@@ -689,13 +690,6 @@
       }
     }
   }
-  async function allPages() {
-    while (nextOffset !== null) {
-      const before = nextOffset;
-      await page(true);
-      if (before === nextOffset) break;
-    }
-  }
   async function edit(action, track = null) {
     if (editing || loading) return;
     editing = true;
@@ -741,6 +735,8 @@
   async function choose(track, autoplay) {
     release();
     selected = track;
+    if (shuffle) shufflePlayed.add(track.note_id);
+    notice("playlist-playback-status", "");
     updatePlayer();
     const token = playGeneration,
       scope = { ...context };
@@ -799,32 +795,48 @@
     }
   }
   async function advance(direction, autoplay = true) {
-    const token = generation;
-    if (
-      direction > 0 &&
-      nextOffset !== null &&
-      tracks.findIndex((t) => t.note_id === selected?.note_id) >=
-        tracks.length - 1
-    )
-      await page(true);
-    if (token !== generation || !tracks.length) return;
-    let index = tracks.findIndex((t) => t.note_id === selected?.note_id);
-    if (shuffle && direction > 0 && tracks.length > 1) {
-      const alternatives = tracks.filter(
-        (t) => t.note_id !== selected?.note_id,
+    const allowed = tracks.slice(0, visibleCount);
+    if (!allowed.length) return;
+    let index = allowed.findIndex((t) => t.note_id === selected?.note_id);
+    if (shuffle && direction > 0) {
+      let alternatives = allowed.filter(
+        (t) => t.note_id !== selected?.note_id && !shufflePlayed.has(t.note_id),
       );
-      await choose(
-        alternatives[Math.floor(Math.random() * alternatives.length)],
-        autoplay,
-      );
-      return;
+      if (!alternatives.length && $("playlist-repeat").value === "all") {
+        shufflePlayed.clear();
+        alternatives = allowed.filter(
+          (t) => allowed.length === 1 || t.note_id !== selected?.note_id,
+        );
+      }
+      if (alternatives.length) {
+        await choose(
+          alternatives[Math.floor(Math.random() * alternatives.length)],
+          autoplay,
+        );
+        return;
+      }
+    } else {
+      index += direction;
+      if (index >= 0 && index < allowed.length) {
+        await choose(allowed[index], autoplay);
+        return;
+      }
+      if ($("playlist-repeat").value === "all") {
+        await choose(
+          allowed[(index + allowed.length) % allowed.length],
+          autoplay,
+        );
+        return;
+      }
     }
-    index += direction;
-    if (index >= tracks.length || index < 0) {
-      if ($("playlist-repeat").value !== "all") return;
-      index = (index + tracks.length) % tracks.length;
-    }
-    await choose(tracks[index], autoplay);
+    audio.pause();
+    updatePlayer();
+    notice(
+      "playlist-playback-status",
+      nextOffset !== null
+        ? "Fim dos áudios carregados. Use Carregar mais para continuar."
+        : "Fim da playlist.",
+    );
   }
   function reset() {
     const fresh = { learner: state.learner, deckId: state.deckId };
@@ -839,6 +851,8 @@
     loading = false;
     tracks = [];
     visibleCount = 10;
+    shufflePlayed.clear();
+    notice("playlist-playback-status", "");
     nextOffset = null;
     selected = null;
     total = 0;
@@ -892,10 +906,12 @@
   $("playlist-volume").addEventListener("input", (event) => {
     audio.volume = Number(event.target.value);
   });
-  $("playlist-shuffle").addEventListener("click", async () => {
+  $("playlist-shuffle").addEventListener("click", () => {
     shuffle = !shuffle;
     $("playlist-shuffle").setAttribute("aria-pressed", String(shuffle));
-    if (shuffle) await allPages();
+    shufflePlayed.clear();
+    if (shuffle && selected && audio.getAttribute("src"))
+      shufflePlayed.add(selected.note_id);
   });
   $("playlist-goal").addEventListener("change", (event) => {
     goal = Number(event.target.value);
@@ -919,6 +935,7 @@
     }
     if (token === generation) {
       visibleCount = Math.min(target, Math.max(visibleCount, tracks.length));
+      notice("playlist-playback-status", "");
       render();
     }
   });

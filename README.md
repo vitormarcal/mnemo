@@ -184,7 +184,9 @@ não têm esse dado e o completa após a reprodução no navegador. Trocar o arq
 de áudio reinicia o progresso daquela faixa, preservando as revisões do card.
 A lista mostra dez faixas por vez; **Carregar mais** exibe até dez adicionais.
 Os arquivos são baixados somente ao escolher uma faixa.
-O modo aleatório carrega os metadados das páginas restantes, sem baixar seus áudios.
+A reprodução para no fim das faixas carregadas. Apenas **Carregar mais** inclui
+o próximo lote. O modo aleatório também fica restrito a essas faixas e toca cada
+uma uma vez; a repetição, quando ativada, repete somente as faixas carregadas.
 
 Controles de mídia do sistema são integrados quando o navegador oferece suporte.
 A reprodução com a tela bloqueada depende do navegador e do aparelho; a playlist

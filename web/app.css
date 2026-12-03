@@ -2380,3 +2380,14 @@ body:not(.library-page) .stat {
   opacity: 0.6;
   cursor: wait;
 }
+
+.playlist-playback-status {
+  padding: 12px 16px;
+  background: #f1f8f5;
+  color: #287b60;
+  border: 1px solid #c9e5d8;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  margin: -12px 0 24px;
+}
