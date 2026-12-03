@@ -168,8 +168,8 @@ removidas** recupera as faixas do baralho selecionado. Nenhuma dessas ações ex
 cards nem registra avaliações no Anki.
 
 Ordem, remoções, posição e escutas ficam salvas no servidor por perfil, separadas
-do histórico de revisões. É preciso iniciar a reprodução manualmente ao voltar
-à página. O progresso é sincronizado durante a reprodução e ao pausar; falhas de
+do histórico de revisões. Ao atualizar a página, o player seleciona a primeira faixa do topo, na
+posição zero. É preciso iniciar a reprodução manualmente. O progresso é sincronizado durante a reprodução e ao pausar; falhas de
 conexão deixam eventos pendentes no navegador para uma nova tentativa, sem contar
 uma escuta duas vezes. Pular a barra não soma o trecho pulado ao tempo ouvido nem
 conclui uma escuta. A meta de 5, 10 ou 20 escutas é uma preferência local. Ao atingir a
@@ -182,7 +182,8 @@ A duração é extraída dos arquivos no servidor e armazenada em cache. Quando 
 formato não fornece duração reconhecível, a página informa quantas faixas ainda
 não têm esse dado e o completa após a reprodução no navegador. Trocar o arquivo
 de áudio reinicia o progresso daquela faixa, preservando as revisões do card.
-A lista é paginada e os arquivos são baixados somente ao escolher uma faixa.
+A lista mostra dez faixas por vez; **Carregar mais** exibe até dez adicionais.
+Os arquivos são baixados somente ao escolher uma faixa.
 O modo aleatório carrega os metadados das páginas restantes, sem baixar seus áudios.
 
 Controles de mídia do sistema são integrados quando o navegador oferece suporte.

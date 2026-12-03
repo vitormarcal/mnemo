@@ -2340,3 +2340,43 @@ body:not(.library-page) .stat {
   line-height: 1.6;
   margin: 0 0 16px;
 }
+
+.playlist-pagination {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin: 28px 0 12px;
+}
+.playlist-pagination p {
+  margin: 0;
+  font-size: 12px;
+  color: #87909c;
+}
+.playlist-load-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 42px;
+  padding: 10px 22px;
+  background: #f1f8f5;
+  border: 1px solid #c9e5d8;
+  border-radius: 24px;
+  color: #287b60;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.playlist-load-more svg {
+  width: 17px;
+  height: 17px;
+}
+.playlist-load-more:hover:not(:disabled) {
+  background: #e3f2eb;
+  border-color: var(--green);
+}
+.playlist-load-more:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}

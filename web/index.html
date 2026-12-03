@@ -309,9 +309,6 @@
         class="playlist-tracks"
         aria-label="Faixas em andamento"
       ></ol>
-      <button id="playlist-more" class="secondary-button" type="button" hidden>
-        Carregar mais
-      </button>
       <section
         id="playlist-completed"
         class="playlist-completed"
@@ -331,6 +328,20 @@
           aria-label="Faixas com meta concluída"
         ></ol>
       </section>
+      <div id="playlist-pagination" class="playlist-pagination" hidden>
+        <p id="playlist-page-count" role="status"></p>
+        <button
+          id="playlist-more"
+          class="playlist-load-more"
+          type="button"
+          hidden
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+          <span id="playlist-more-label">Carregar mais 10</span>
+        </button>
+      </div>
       <p class="playlist-footnote">
         Remover uma faixa afeta apenas a playlist. A escuta não altera as
         revisões dos cards.

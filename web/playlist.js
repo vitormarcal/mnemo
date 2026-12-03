@@ -298,7 +298,7 @@
     unsaved = 0,
     coverage = [];
   let playGeneration = 0,
-    resumeTarget = null,
+    visibleCount = 10,
     editing = false;
   const eventPrefix = "mnemo.playlist.event.";
   try {
@@ -541,7 +541,11 @@
       completedList = $("playlist-completed-tracks");
     list.replaceChildren();
     completedList.replaceChildren();
-    tracks.forEach((track) => {
+    const displayed = [
+      ...tracks.filter((t) => t.plays < goal),
+      ...tracks.filter((t) => t.plays >= goal),
+    ].slice(0, visibleCount);
+    displayed.forEach((track) => {
       const row = element("li", "playlist-track");
       row.dataset.noteId = track.note_id;
       row.dataset.question = track.question;
@@ -593,12 +597,19 @@
     $("playlist-pending-empty").hidden =
       list.children.length > 0 || total === 0;
     $("playlist-pending-empty").textContent =
-      nextOffset !== null
+      nextOffset !== null || tracks.length > visibleCount
         ? "As faixas carregadas já atingiram a meta. Carregue mais para ver o restante."
         : "Todas as faixas atingiram a meta atual. Aumente a meta para continuar.";
-    $("playlist-loaded").textContent = `${tracks.length}/${total}`;
+    $("playlist-loaded").textContent = `${displayed.length}/${total}`;
+    $("playlist-page-count").textContent =
+      `Mostrando ${displayed.length} de ${total} áudios`;
+    $("playlist-pagination").hidden = !total;
+    $("playlist-more-label").textContent = loading
+      ? "Carregando…"
+      : `Carregar mais ${Math.min(10, Math.max(0, total - displayed.length))}`;
     $("playlist-empty").hidden = total > 0;
-    $("playlist-more").hidden = nextOffset === null;
+    $("playlist-more").hidden =
+      nextOffset === null && tracks.length <= visibleCount;
     updatePlayer();
   }
   async function page(append = false) {
@@ -608,9 +619,10 @@
     loading = true;
     $("playlist-loading").hidden = false;
     $("playlist-more").disabled = true;
+    $("playlist-more-label").textContent = "Carregando…";
     notice("playlist-error", "");
     const query = new URLSearchParams({
-      limit: "50",
+      limit: "10",
       offset: String(append ? nextOffset || 0 : 0),
     });
     if (scope.deckId) query.set("deck_id", scope.deckId);
@@ -634,7 +646,6 @@
               e.scope.deckId === scope.deckId,
           )
           .reduce((sum, e) => sum + e.body.listened, 0);
-      if (!append) resumeTarget = data.resume_note_id;
       for (const item of tracks) {
         for (const event of pending.filter(
           (e) =>
@@ -658,10 +669,8 @@
       metrics();
       render();
       if (!selected) {
-        const resumed = tracks.find((t) => t.note_id === resumeTarget);
-        selected =
-          resumed ||
-          (!resumeTarget || nextOffset === null ? tracks[0] || null : null);
+        selected = tracks.find((t) => t.plays < goal) || tracks[0] || null;
+        if (selected) selected.position = 0;
         updatePlayer();
       }
     } catch (error) {
@@ -675,15 +684,10 @@
         loading = false;
         $("playlist-loading").hidden = true;
         $("playlist-more").disabled = false;
+        $("playlist-more-label").textContent =
+          `Carregar mais ${Math.min(10, Math.max(0, total - Math.min(visibleCount, tracks.length)))}`;
       }
     }
-    if (
-      token === generation &&
-      !selected &&
-      resumeTarget &&
-      nextOffset !== null
-    )
-      await page(true);
   }
   async function allPages() {
     while (nextOffset !== null) {
@@ -796,7 +800,13 @@
   }
   async function advance(direction, autoplay = true) {
     const token = generation;
-    if (direction > 0 && nextOffset !== null) await page(true);
+    if (
+      direction > 0 &&
+      nextOffset !== null &&
+      tracks.findIndex((t) => t.note_id === selected?.note_id) >=
+        tracks.length - 1
+    )
+      await page(true);
     if (token !== generation || !tracks.length) return;
     let index = tracks.findIndex((t) => t.note_id === selected?.note_id);
     if (shuffle && direction > 0 && tracks.length > 1) {
@@ -828,6 +838,7 @@
     generation++;
     loading = false;
     tracks = [];
+    visibleCount = 10;
     nextOffset = null;
     selected = null;
     total = 0;
@@ -896,7 +907,21 @@
     } catch {}
     render();
   });
-  $("playlist-more").addEventListener("click", () => page(true));
+  $("playlist-more").addEventListener("click", async () => {
+    if (loading) return;
+    const token = generation,
+      target = visibleCount + 10;
+    while (tracks.length < target && nextOffset !== null) {
+      const before = nextOffset;
+      await page(true);
+      if (token !== generation) return;
+      if (before === nextOffset) break;
+    }
+    if (token === generation) {
+      visibleCount = Math.min(target, Math.max(visibleCount, tracks.length));
+      render();
+    }
+  });
   $("playlist-restore").addEventListener("click", () => edit("restore"));
   $("playlist-reload").addEventListener("click", async () => {
     release();

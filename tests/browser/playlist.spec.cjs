@@ -439,3 +439,84 @@ test("completed tracks support ordering and a higher goal keeps playback running
   ).toBe(source);
   await expect(page.locator("#playlist-completed")).toBeHidden();
 });
+
+test("playlist shows ten at a time even after shuffle loads metadata, and refresh starts at the first track", async ({
+  page,
+}) => {
+  const { base, headers } = await setup(page, 8);
+  const original = await (
+    await page.request.get(`${base}/playlist`, { headers })
+  ).json();
+  for (let index = 0; index < 21; index++) {
+    const response = await page.request.post(`${base}/phrases/upload`, {
+      headers,
+      multipart: {
+        question: `Extra audio ${index}`,
+        answer: "Tradução",
+        audio: { name: "test.wav", mimeType: "audio/wav", buffer: wav(8) },
+      },
+    });
+    expect(response.ok()).toBeTruthy();
+  }
+  const old = original.items.at(-1);
+  await page.request.post(`${base}/playlist/${old.note_id}/progress`, {
+    headers,
+    data: {
+      version: old.version,
+      event_id: randomUUID(),
+      position: 4,
+      listened: 1,
+    },
+  });
+  const queries = [];
+  page.on("request", (request) => {
+    if (request.method() === "GET" && request.url().includes("/playlist?"))
+      queries.push(request.url());
+  });
+  await page.reload();
+  await expect(page.locator("#playlist-page-count")).toHaveText(
+    "Mostrando 10 de 23 áudios",
+  );
+  await expect(page.locator(".playlist-track")).toHaveCount(10);
+  await expect(page.locator("#playlist-title")).toHaveText("Extra audio 20");
+  await expect(page.locator("#playlist-current-time")).toHaveText("0:00");
+  expect(queries).toHaveLength(1);
+  expect(new URL(queries[0]).searchParams.get("limit")).toBe("10");
+  await page.locator("#playlist-shuffle").click();
+  await expect.poll(() => queries.length).toBe(3);
+  await expect(page.locator(".playlist-track")).toHaveCount(10);
+  await page
+    .getByRole("button", { name: "Carregar mais 10", exact: true })
+    .click();
+  await expect(page.locator(".playlist-track")).toHaveCount(20);
+  await expect(page.locator("#playlist-page-count")).toHaveText(
+    "Mostrando 20 de 23 áudios",
+  );
+  await page
+    .getByRole("button", { name: "Carregar mais 3", exact: true })
+    .click();
+  await expect(page.locator(".playlist-track")).toHaveCount(23);
+  await expect(page.locator("#playlist-more")).toBeHidden();
+  await page.reload();
+  await expect(page.locator(".playlist-track")).toHaveCount(10);
+});
+
+test("refresh resets the player to the top track instead of the last played one", async ({
+  page,
+}) => {
+  await setup(page, 8);
+  await page.locator(".playlist-track-play").last().click();
+  await expect(page.locator("#playlist-title")).toHaveText("First audio");
+  await expect
+    .poll(() => page.locator("#playlist-audio").evaluate((a) => a.currentTime))
+    .toBeGreaterThan(0.5);
+  await page.getByRole("button", { name: "Pausar", exact: true }).click();
+  await page.reload();
+  await expect(page.locator("#playlist-title")).toHaveText("Second audio");
+  await expect(page.locator("#playlist-current-time")).toHaveText("0:00");
+  expect(
+    await page
+      .locator("#playlist-audio")
+      .evaluate((a) => a.paused && !a.getAttribute("src")),
+  ).toBe(true);
+});
