@@ -35,6 +35,7 @@ if __package__:
     from .content import read_answer, write_answer
     from .errors import Error
     from .library import PhraseLibrary, field_text
+    from .playlist import Playlist
     from .scheduler import configure_anki
     from .transfers import export_collection, import_collection
 else:
@@ -42,6 +43,7 @@ else:
     from content import read_answer, write_answer
     from errors import Error
     from library import PhraseLibrary, field_text
+    from playlist import Playlist
     from scheduler import configure_anki
     from transfers import export_collection, import_collection
 
@@ -185,6 +187,7 @@ class Profile:
             configure_anki(self.col, self.root_deck)
         self.model = self.col.models.by_name("Mnemo Phrase")
         self.library = PhraseLibrary(self.col, self.model)
+        self.playlist = Playlist(self)
         self.recover_pending()
         self.cleanup_transport()
 
@@ -267,6 +270,7 @@ class Profile:
                 "DELETE FROM speech_settings WHERE deck_id=?", (deleted_id,)
             )
         self.library = PhraseLibrary(self.col, self.model)
+        self.playlist = Playlist(self)
         self.latest_review = None
         return {
             "deleted": True,
@@ -382,6 +386,7 @@ class Profile:
         )
         self.col.update_note(note)
         self.library = PhraseLibrary(self.col, self.model)
+        self.playlist = Playlist(self)
         for cid in note.card_ids():
             self.meta.execute("DELETE FROM previews WHERE card_id=?", (cid,))
         return self.note_data(note)
@@ -393,6 +398,7 @@ class Profile:
         for cid in ids:
             self.meta.execute("DELETE FROM previews WHERE card_id=?", (cid,))
         self.library = PhraseLibrary(self.col, self.model)
+        self.playlist = Playlist(self)
         return {"deleted": True}
 
     def suspend_card(self, card_id, suspended):
@@ -985,6 +991,12 @@ class Profile:
             return self.create_deck(args["name"])
         if operation == "list_phrases":
             return self.list_phrases(**args)
+        if operation == "playlist":
+            return self.playlist.page(**args)
+        if operation == "playlist_edit":
+            return self.playlist.edit(**args)
+        if operation == "playlist_progress":
+            return self.playlist.progress(**args)
         if operation == "statistics":
             return self.statistics(**args)
         if operation == "dashboard":

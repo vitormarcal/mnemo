@@ -1,0 +1,150 @@
+import base64
+import io
+import tempfile
+import unittest
+import wave
+from pathlib import Path
+
+from backend.worker import Backend, Error
+
+
+def wav_audio(seconds=1):
+    output = io.BytesIO()
+    with wave.open(output, "wb") as writer:
+        writer.setnchannels(1)
+        writer.setsampwidth(2)
+        writer.setframerate(8000)
+        writer.writeframes(b"\0\0" * int(8000 * seconds))
+    return {
+        "data": base64.b64encode(output.getvalue()).decode(),
+        "content_type": "audio/wav",
+    }
+
+
+class PlaylistTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.backend = Backend(self.folder.name)
+
+    def tearDown(self):
+        self.backend.close()
+        self.folder.cleanup()
+
+    def call(self, operation, **args):
+        return self.backend.call(operation, "music", args)
+
+    def create(self, question, **args):
+        return self.call(
+            "create_phrase",
+            question=question,
+            answer="Resposta",
+            audio=wav_audio(),
+            **args,
+        )
+
+    def event(self, track, **extra):
+        return dict(
+            note_id=track["note_id"],
+            version=track["version"],
+            event_id="event-1",
+            position=0,
+            listened=1,
+            completed=True,
+            **extra,
+        )
+
+    def test_native_audio_listing_duration_pagination_deck_scope_and_no_review_mutation(
+        self,
+    ):
+        parent = self.call("create_deck", name="Parent")
+        child = self.call("create_deck", name="Parent::Child")
+        self.create("Child", deck_id=child["id"])
+        self.create("Other")
+        self.call("create_phrase", question="Silent", answer="Sem áudio")
+        self.backend.call(
+            "create_phrase",
+            "private",
+            {"question": "Other profile", "answer": "x", "audio": wav_audio()},
+        )
+        page = self.call("playlist", limit=1)
+        self.assertEqual(page["total"], 2)
+        self.assertAlmostEqual(page["duration"], 2)
+        self.assertEqual(page["next_offset"], 1)
+        second = self.call("playlist", offset=1, limit=1)
+        self.assertNotEqual(second["items"][0]["note_id"], page["items"][0]["note_id"])
+        filtered = self.call("playlist", deck_id=parent["id"])
+        self.assertEqual([t["question"] for t in filtered["items"]], ["Child"])
+        self.assertEqual(self.call("statistics")["graphs"]["today"]["answer_count"], 0)
+        with self.assertRaises(Error):
+            self.call("playlist", deck_id="99999999999999")
+
+    def test_progress_is_idempotent_persistent_and_separate_from_anki(self):
+        phrase = self.create("Listen")
+        track = self.call("playlist")["items"][0]
+        before = self.call("card", card_id=phrase["card"]["id"])
+        event = self.event(track)
+        self.call("playlist_progress", **event)
+        self.call("playlist_progress", **event)
+        page = self.call("playlist")
+        self.assertEqual(page["listened"], 1)
+        self.assertEqual(page["items"][0]["plays"], 1)
+        self.assertEqual(page["resume_note_id"], track["note_id"])
+        after = self.call("card", card_id=phrase["card"]["id"])
+        before.pop("next_review_at")
+        after.pop("next_review_at")
+        self.assertEqual(after, before)
+        self.assertEqual(self.call("statistics")["graphs"]["today"]["answer_count"], 0)
+        with self.assertRaises(Error) as conflict:
+            self.call("playlist_progress", **{**event, "listened": 0.5})
+        self.assertEqual(conflict.exception.status, 409)
+        self.backend.close()
+        self.backend = Backend(self.folder.name)
+        self.assertEqual(self.call("playlist")["items"][0]["plays"], 1)
+        with self.assertRaises(Error) as private:
+            self.backend.call("playlist_progress", "private", event)
+        self.assertEqual(private.exception.status, 404)
+        self.assertEqual(self.backend.call("playlist", "private", {})["listened"], 0)
+
+    def test_reorder_remove_restore_and_audio_replacement(self):
+        one = self.create("One")
+        self.create("Two")
+        initial = self.call("playlist")["items"]
+        nid = initial[1]["note_id"]
+        self.call("playlist_edit", action="up", note_id=nid)
+        self.assertEqual(self.call("playlist")["items"][0]["note_id"], nid)
+        self.call("playlist_edit", action="remove", note_id=nid)
+        self.assertEqual(self.call("playlist")["total"], 1)
+        self.assertEqual(self.call("note", note_id=nid)["id"], nid)
+        self.call("playlist_edit", action="restore")
+        track = self.call("playlist")["items"][0]
+        self.call("playlist_progress", **self.event(track))
+        profile = self.backend.profile("music")
+        note = profile.get_note(one["note"]["id"])
+        media = Path(profile.col.media.dir()) / profile.audio_name(note)
+        media.write_bytes(base64.b64decode(wav_audio(2)["data"]))
+        refreshed = self.call("playlist")["items"][0]
+        self.assertNotEqual(refreshed["version"], track["version"])
+        self.assertEqual(refreshed["plays"], 0)
+        self.assertAlmostEqual(refreshed["duration"], 2)
+        with self.assertRaises(Error) as changed:
+            self.call("playlist_progress", **self.event(track))
+        self.assertEqual(changed.exception.code, "audio_changed")
+
+    def test_validation_and_missing_media(self):
+        self.create("One")
+        track = self.call("playlist")["items"][0]
+        for patch in (
+            {"listened": -1},
+            {"listened": 61},
+            {"position": float("nan")},
+            {"completed": 1},
+            {"duration": -2},
+        ):
+            with self.assertRaises(Error):
+                self.call("playlist_progress", **{**self.event(track), **patch})
+        with self.assertRaises(Error):
+            self.call("playlist_edit", action="delete", note_id=track["note_id"])
+        profile = self.backend.profile("music")
+        note = profile.get_note(track["note_id"])
+        (Path(profile.col.media.dir()) / profile.audio_name(note)).unlink()
+        self.assertEqual(self.call("playlist")["total"], 0)

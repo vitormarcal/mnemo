@@ -153,6 +153,46 @@ mostra cartões já agendados, não uma promessa da fila futura nem novos cartõ
 que você ainda vai cadastrar. Respostas manuais/importadas seguem os critérios
 de inclusão do próprio Anki.
 
+## Playlist de áudios
+
+A página **Playlist** (`/playlist`) reúne os cards com áudio do perfil e baralho
+selecionados, incluindo sub-baralhos. Cada nota aparece uma única vez. Arquivos
+que não existem mais na coleção não entram na lista.
+
+O player oferece reprodução contínua, anterior/próximo, avanço e retorno de cinco
+segundos, busca pela barra, volume, modo aleatório e repetição de faixa ou da lista.
+A lista permite reordenar faixas e removê-las apenas da playlist; **Restaurar
+removidas** recupera as faixas do baralho selecionado. Nenhuma dessas ações exclui
+cards nem registra avaliações no Anki.
+
+Ordem, remoções, posição e escutas ficam salvas no servidor por perfil, separadas
+do histórico de revisões. É preciso iniciar a reprodução manualmente ao voltar
+à página. O progresso é sincronizado durante a reprodução e ao pausar; falhas de
+conexão deixam eventos pendentes no navegador para uma nova tentativa, sem contar
+uma escuta duas vezes. Pular a barra não soma o trecho pulado ao tempo ouvido nem
+conclui uma escuta. A meta visual de 5, 10 ou 20 escutas é uma preferência local.
+
+A duração é extraída dos arquivos no servidor e armazenada em cache. Quando o
+formato não fornece duração reconhecível, a página informa quantas faixas ainda
+não têm esse dado e o completa após a reprodução no navegador. Trocar o arquivo
+de áudio reinicia o progresso daquela faixa, preservando as revisões do card.
+A lista é paginada e os arquivos são baixados somente ao escolher uma faixa.
+O modo aleatório carrega os metadados das páginas restantes, sem baixar seus áudios.
+
+Controles de mídia do sistema são integrados quando o navegador oferece suporte.
+A reprodução com a tela bloqueada depende do navegador e do aparelho; a playlist
+não disponibiliza os áudios offline.
+
+A API autenticada oferece:
+
+- `GET /v1/learners/{learner}/playlist?deck_id=...&offset=0&limit=50`:
+  faixas, duração, tempo ouvido e próxima página (`limit` de 1 a 100).
+- `PATCH /v1/learners/{learner}/playlist`: ações `up`, `down`, `remove` e
+  `restore`, com `note_id` e `deck_id` quando aplicáveis.
+- `POST /v1/learners/{learner}/playlist/{note_id}/progress`: posição, tempo ouvido,
+  término e versão do áudio, com `event_id` único para repetir a mesma requisição
+  com segurança. Reutilizar o identificador com outro conteúdo retorna conflito.
+
 ## Instalar como aplicativo (PWA)
 
 O Mnemo pode ser instalado pelo menu do navegador e abre em uma janela própria.

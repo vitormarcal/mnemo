@@ -30,6 +30,14 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/learners/{learner}/dashboard", get(dashboard))
         .route("/learners/{learner}/statistics", get(statistics))
+        .route(
+            "/learners/{learner}/playlist",
+            get(playlist).patch(playlist_edit),
+        )
+        .route(
+            "/learners/{learner}/playlist/{id}/progress",
+            post(playlist_progress),
+        )
         .route("/learners/{learner}/decks", get(decks).post(create_deck))
         .route("/learners/{learner}/decks/{id}", delete(delete_deck))
         .route(
@@ -873,4 +881,40 @@ pub async fn import_collection(
             )
             .await?,
     ))
+}
+
+#[utoipa::path(get,path="/v1/learners/{learner}/playlist",params(("learner"=String,Path),("deck_id"=Option<String>,Query),("offset"=Option<u32>,Query),("limit"=Option<u32>,Query)),responses((status=200,body=PlaylistPage),(status=401,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+pub async fn playlist(
+    State(state): State<AppState>,
+    ApiPath(learner): ApiPath<String>,
+    ApiQuery(query): ApiQuery<PlaylistQuery>,
+) -> Result<Json<PlaylistPage>, ApiError> {
+    Ok(Json(state.engine.call("playlist", Some(&learner), json!({"deck_id":query.deck_id,"offset":query.offset.unwrap_or(0),"limit":limit(query.limit.or(Some(50)))?})).await?))
+}
+
+#[utoipa::path(patch,path="/v1/learners/{learner}/playlist",params(("learner"=String,Path)),request_body=PlaylistEdit,responses((status=200,description="Playlist saved"),(status=401,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+pub async fn playlist_edit(
+    State(state): State<AppState>,
+    ApiPath(learner): ApiPath<String>,
+    ApiJson(input): ApiJson<PlaylistEdit>,
+) -> Result<Json<Value>, ApiError> {
+    Ok(Json(
+        state
+            .engine
+            .call(
+                "playlist_edit",
+                Some(&learner),
+                json!({"action":input.action,"note_id":input.note_id,"deck_id":input.deck_id}),
+            )
+            .await?,
+    ))
+}
+
+#[utoipa::path(post,path="/v1/learners/{learner}/playlist/{id}/progress",params(("learner"=String,Path),("id"=String,Path)),request_body=ListeningProgress,responses((status=200,description="Listening progress saved; event_id makes retries idempotent"),(status=401,body=crate::error::ErrorBody),(status=409,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+pub async fn playlist_progress(
+    State(state): State<AppState>,
+    ApiPath((learner, id)): ApiPath<(String, String)>,
+    ApiJson(input): ApiJson<ListeningProgress>,
+) -> Result<Json<Value>, ApiError> {
+    Ok(Json(state.engine.call("playlist_progress", Some(&learner), json!({"note_id":id,"version":input.version,"event_id":input.event_id,"position":input.position,"listened":input.listened,"completed":input.completed,"duration":input.duration})).await?))
 }

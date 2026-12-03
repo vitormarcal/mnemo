@@ -5,6 +5,7 @@ requires-python = ">=3.13,<3.14"
 dependencies = [
     "anki==26.9.4",
     "edge-tts==7.3.1",
+    "mutagen>=1.48.1",
 ]
 
 [tool.uv]

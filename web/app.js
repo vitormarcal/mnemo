@@ -2,6 +2,7 @@
 
 const $ = (id) => document.getElementById(id);
 const isStatisticsPage = location.pathname === "/estatisticas";
+const isPlaylistPage = location.pathname === "/playlist";
 const isLibraryPage = location.pathname === "/frases";
 const ratings = ["again", "hard", "good", "easy"];
 const canSpeak =
@@ -196,9 +197,11 @@ function show(screen) {
   for (const name of ["dashboard", "study", "completion"])
     $(name).hidden =
       screen !== name ||
-      (name === "dashboard" && (isLibraryPage || isStatisticsPage));
+      (name === "dashboard" &&
+        (isLibraryPage || isStatisticsPage || isPlaylistPage));
   $("library-page").hidden = screen !== "dashboard" || !isLibraryPage;
   $("statistics-page").hidden = screen !== "dashboard" || !isStatisticsPage;
+  $("playlist-page").hidden = screen !== "dashboard" || !isPlaylistPage;
   if (screen === "dashboard") {
     document.body.classList.remove("focus");
     updateFocusButtons();
@@ -391,6 +394,7 @@ $("retry-library").addEventListener("click", () => {
 async function loadDashboard({ quiet = false, refreshLibrary = true } = {}) {
   if (!quiet) show("dashboard");
   updateProfile();
+  if (isPlaylistPage) window.dispatchEvent(new Event("mnemo:playlist-context"));
   const token = ++state.dashboardToken;
   const learner = state.learner;
   $("stats").setAttribute("aria-busy", "true");
@@ -439,6 +443,8 @@ async function loadDashboard({ quiet = false, refreshLibrary = true } = {}) {
         ? `Próxima revisão: ${new Date(data.next_review_at).toLocaleString("pt-BR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`
         : "";
     if (refreshLibrary && isLibraryPage) await loadLibrary();
+    if (isPlaylistPage)
+      window.dispatchEvent(new Event("mnemo:playlist-context"));
     if (isStatisticsPage)
       window.dispatchEvent(new Event("mnemo:statistics-refresh"));
   } catch (error) {
@@ -1285,6 +1291,9 @@ document.body.classList.toggle("statistics-page", isStatisticsPage);
 for (const link of document.querySelectorAll(".primary-nav a")) {
   if (new URL(link.href).pathname === location.pathname)
     link.setAttribute("aria-current", "page");
+}
+if (isPlaylistPage) {
+  $("playlist-deck-filter").append(document.querySelector(".deck-toolbar"));
 }
 if (isStatisticsPage) {
   $("statistics-deck-filter").append(document.querySelector(".deck-toolbar"));

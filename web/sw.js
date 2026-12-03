@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE = "mnemo-pwa-v3";
+const CACHE = "mnemo-pwa-v4";
 const OFFLINE = "/offline.html";
 const ASSETS = [OFFLINE, "/assets/app.css", "/favicon.svg"];
 
@@ -27,7 +27,7 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET" || url.origin !== self.location.origin) return;
   const navigation =
     request.mode === "navigate" &&
-    ["/", "/frases", "/estatisticas"].includes(url.pathname);
+    ["/", "/frases", "/estatisticas", "/playlist"].includes(url.pathname);
   const staticAsset = ASSETS.includes(url.pathname);
   // API calls, audio and review mutations always go directly to the server.
   // Never cache study data or replay a review after reconnecting.

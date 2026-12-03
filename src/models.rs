@@ -357,3 +357,54 @@ pub struct StatisticsCalendar {
     pub today: String,
     pub reviews: std::collections::HashMap<String, u32>,
 }
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct PlaylistQuery {
+    pub deck_id: Option<String>,
+    pub offset: Option<u32>,
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct PlaylistTrack {
+    pub note_id: String,
+    pub question: String,
+    pub answer: String,
+    pub version: String,
+    pub duration: Option<f64>,
+    pub position: f64,
+    pub listened: f64,
+    pub plays: u32,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct PlaylistPage {
+    pub items: Vec<PlaylistTrack>,
+    pub next_offset: Option<u32>,
+    pub total: usize,
+    pub excluded: usize,
+    pub duration: f64,
+    pub unknown_duration: usize,
+    pub listened: f64,
+    pub resume_note_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlaylistEdit {
+    pub action: String,
+    pub note_id: Option<String>,
+    pub deck_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ListeningProgress {
+    pub version: String,
+    pub event_id: String,
+    pub position: f64,
+    pub listened: f64,
+    #[serde(default)]
+    pub completed: bool,
+    pub duration: Option<f64>,
+}

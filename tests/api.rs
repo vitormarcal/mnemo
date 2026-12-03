@@ -525,6 +525,9 @@ async fn openapi_describes_all_existing_operations_and_their_client_contracts() 
         ("/v1/engine", "get"),
         ("/v1/learners/{learner}/dashboard", "get"),
         ("/v1/learners/{learner}/statistics", "get"),
+        ("/v1/learners/{learner}/playlist", "get"),
+        ("/v1/learners/{learner}/playlist", "patch"),
+        ("/v1/learners/{learner}/playlist/{id}/progress", "post"),
         ("/v1/learners/{learner}/decks", "get"),
         ("/v1/learners/{learner}/decks", "post"),
         ("/v1/learners/{learner}/decks/{id}", "delete"),
@@ -1289,5 +1292,95 @@ async fn native_statistics_are_scoped_validated_and_exposed_in_openapi() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    app.close().await;
+}
+
+#[tokio::test]
+async fn playlist_http_contract_scopes_progress_and_retries_without_reviewing() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let app = App::new().await;
+    let phrase: Value = app.engine.call("create_phrase", Some("alice"), json!({
+        "question":"Listen to this", "answer":"Ouça isto",
+        "audio":{"data":STANDARD.encode(include_bytes!("fixtures/speech.mp3")),"content_type":"audio/mpeg"}
+    })).await.unwrap();
+    let (status, page) = call(
+        &app.router,
+        "GET",
+        "/v1/learners/alice/playlist",
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["total"], 1);
+    assert!(page["duration"].as_f64().unwrap() > 0.0);
+    let track = &page["items"][0];
+    let path = format!(
+        "/v1/learners/alice/playlist/{}/progress",
+        track["note_id"].as_str().unwrap()
+    );
+    let event = json!({"version":track["version"],"event_id":"listening-event","position":0.2,"listened":0.2});
+    for _ in 0..2 {
+        let (status, body) = call(&app.router, "POST", &path, event.clone(), None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["listened"], 0.2);
+    }
+    let (status, _) = call(
+        &app.router,
+        "POST",
+        &path.replace("alice", "bob"),
+        event.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call(
+        &app.router,
+        "POST",
+        &path,
+        json!({"version":track["version"],"event_id":"bad","position":0,"listened":-1}),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = call(
+        &app.router,
+        "GET",
+        "/v1/learners/alice/playlist?limit=0",
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = call(
+        &app.router,
+        "PATCH",
+        "/v1/learners/alice/playlist",
+        json!({"action":"remove","note_id":track["note_id"]}),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, note) = call(
+        &app.router,
+        "GET",
+        &format!(
+            "/v1/learners/alice/notes/{}",
+            phrase["note"]["id"].as_str().unwrap()
+        ),
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(note["id"], phrase["note"]["id"]);
+    let (_, stats) = call(
+        &app.router,
+        "GET",
+        "/v1/learners/alice/statistics",
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(stats["graphs"]["today"]["answer_count"], 0);
     app.close().await;
 }
