@@ -143,7 +143,14 @@ class Playlist:
             else None,
         }
 
-    def edit(self, action, note_id=None, deck_id=None):
+    def edit(
+        self,
+        action,
+        note_id=None,
+        deck_id=None,
+        before_note_id=None,
+        after_note_id=None,
+    ):
         tracks, settings = self.tracks(deck_id)
         ids = [t["note_id"] for t in tracks]
         if action == "restore":
@@ -155,6 +162,22 @@ class Playlist:
                 raise Error(404, "not_found", "Audio not found in this playlist")
             if action == "remove":
                 settings["excluded"] = list(set(settings["excluded"]) | {note_id})
+            elif action == "move":
+                visible = [nid for nid in ids if nid not in settings["excluded"]]
+                target = before_note_id or after_note_id
+                if (
+                    bool(before_note_id) == bool(after_note_id)
+                    or note_id not in visible
+                    or target not in visible
+                    or target == note_id
+                ):
+                    raise Error(422, "validation_error", "Invalid playlist destination")
+                ids.remove(note_id)
+                destination = ids.index(target) + (1 if after_note_id else 0)
+                ids.insert(destination, note_id)
+                settings["order"] = ids + [
+                    nid for nid in settings["order"] if nid not in ids
+                ]
             elif action in ("up", "down"):
                 visible = [nid for nid in ids if nid not in settings["excluded"]]
                 if note_id not in visible:

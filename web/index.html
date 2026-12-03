@@ -299,14 +299,38 @@
         Nenhum áudio nesta playlist. Adicione áudio aos cards na página Frases
         ou selecione outro baralho.
       </p>
+      <h3 class="playlist-group-heading">
+        Em andamento <span id="playlist-pending-count">0</span>
+      </h3>
+      <p id="playlist-pending-empty" class="playlist-group-empty" hidden></p>
+      <p id="playlist-goal-status" class="playlist-sr-only" role="status"></p>
       <ol
         id="playlist-tracks"
         class="playlist-tracks"
-        aria-label="Faixas da playlist"
+        aria-label="Faixas em andamento"
       ></ol>
       <button id="playlist-more" class="secondary-button" type="button" hidden>
         Carregar mais
       </button>
+      <section
+        id="playlist-completed"
+        class="playlist-completed"
+        aria-labelledby="playlist-completed-heading"
+        hidden
+      >
+        <h3 id="playlist-completed-heading" class="playlist-group-heading">
+          Meta concluída <span id="playlist-completed-count">0</span>
+        </h3>
+        <p class="playlist-group-empty">
+          Estas faixas já atingiram a meta. Aumente a meta para continuar
+          avançando.
+        </p>
+        <ol
+          id="playlist-completed-tracks"
+          class="playlist-tracks"
+          aria-label="Faixas com meta concluída"
+        ></ol>
+      </section>
       <p class="playlist-footnote">
         Remover uma faixa afeta apenas a playlist. A escuta não altera as
         revisões dos cards.

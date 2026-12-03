@@ -392,6 +392,8 @@ pub struct PlaylistPage {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PlaylistEdit {
+    pub before_note_id: Option<String>,
+    pub after_note_id: Option<String>,
     pub action: String,
     pub note_id: Option<String>,
     pub deck_id: Option<String>,

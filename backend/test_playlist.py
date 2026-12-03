@@ -130,6 +130,50 @@ class PlaylistTests(unittest.TestCase):
             self.call("playlist_progress", **self.event(track))
         self.assertEqual(changed.exception.code, "audio_changed")
 
+    def test_move_places_track_before_or_after_target_and_rejects_other_decks(self):
+        self.create("First")
+        self.create("Second")
+        self.create("Third")
+        original = [t["note_id"] for t in self.call("playlist")["items"]]
+        self.call(
+            "playlist_edit",
+            action="move",
+            note_id=original[2],
+            before_note_id=original[0],
+        )
+        self.assertEqual(
+            [t["note_id"] for t in self.call("playlist")["items"]],
+            [original[2], original[0], original[1]],
+        )
+        self.call(
+            "playlist_edit",
+            action="move",
+            note_id=original[2],
+            after_note_id=original[1],
+        )
+        self.assertEqual(
+            [t["note_id"] for t in self.call("playlist")["items"]], original
+        )
+        deck = self.call("create_deck", name="Separate")
+        foreign = self.create("Foreign", deck_id=deck["id"])["note"]["id"]
+        with self.assertRaises(Error):
+            self.call(
+                "playlist_edit",
+                action="move",
+                deck_id=deck["id"],
+                note_id=foreign,
+                before_note_id=original[0],
+            )
+        for destinations in (
+            {},
+            {"before_note_id": original[0], "after_note_id": original[1]},
+            {"before_note_id": original[2]},
+        ):
+            with self.assertRaises(Error):
+                self.call(
+                    "playlist_edit", action="move", note_id=original[2], **destinations
+                )
+
     def test_validation_and_missing_media(self):
         self.create("One")
         track = self.call("playlist")["items"][0]

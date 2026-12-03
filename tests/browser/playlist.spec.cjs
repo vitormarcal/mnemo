@@ -103,9 +103,17 @@ test("playlist order and exclusions persist, restore preserves cards, and filter
   page,
 }) => {
   const { base, deck } = await setup(page);
-  await page
-    .getByRole("button", { name: "Mover para cima: First audio", exact: true })
-    .click();
+  const handle = page.getByRole("button", {
+    name: "Reordenar: First audio",
+    exact: true,
+  });
+  const target = page.locator(".playlist-track").first();
+  const start = await handle.boundingBox(),
+    end = await target.boundingBox();
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(end.x + end.width / 2, end.y + 2, { steps: 12 });
+  await page.mouse.up();
   await expect(page.locator(".playlist-track-info strong").first()).toHaveText(
     "First audio",
   );
@@ -209,7 +217,12 @@ test("lost listening response retries the same event without duplicating progres
       await route.abort();
     } else await route.continue();
   });
-  await page.locator("#playlist-repeat").selectOption("one");
+  await page
+    .getByRole("button", { name: "Repetição: desligada", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Repetição: playlist", exact: true })
+    .click();
   await page.locator(".playlist-track-play").first().click();
   await expect.poll(() => lost).toBe(true);
   await page.getByRole("button", { name: "Pausar", exact: true }).click();
@@ -231,4 +244,198 @@ test("lost listening response retries the same event without duplicating progres
   ).json();
   expect(data.items[0].plays).toBe(1);
   await page.screenshot({ path: "/tmp/mnemo-playlist.png", fullPage: true });
+});
+
+test("keyboard reordering keeps the current audio playing and Escape cancels", async ({
+  page,
+}) => {
+  await setup(page, 8);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.locator(".playlist-track-play").first().click();
+  await expect
+    .poll(() => page.locator("#playlist-audio").evaluate((a) => a.currentTime))
+    .toBeGreaterThan(0.2);
+  const source = await page.locator("#playlist-audio").evaluate((a) => a.src);
+  const handle = page.getByRole("button", {
+    name: "Reordenar: Second audio",
+    exact: true,
+  });
+  await handle.focus();
+  await handle.press("Space");
+  await handle.press("ArrowDown");
+  await handle.press("Space");
+  await expect(page.locator(".playlist-track-info strong").last()).toHaveText(
+    "Second audio",
+  );
+  await expect(page.locator("#playlist-tracks")).toHaveAttribute(
+    "aria-busy",
+    "false",
+  );
+  expect(
+    await page.locator("#playlist-audio").evaluate((a) => !a.paused && a.src),
+  ).toBe(source);
+  await handle.press("Space");
+  await handle.press("ArrowUp");
+  await handle.press("Escape");
+  await expect(page.locator(".playlist-track-info strong").last()).toHaveText(
+    "Second audio",
+  );
+  await expect(handle).toBeFocused();
+  expect(errors).toEqual([]);
+});
+
+test("touch handle reorders tracks and saves the new order", async ({
+  page,
+}) => {
+  await setup(page);
+  await page.setViewportSize({ width: 375, height: 812 });
+  const handle = page.getByRole("button", {
+    name: "Reordenar: First audio",
+    exact: true,
+  });
+  await handle.scrollIntoViewIfNeeded();
+  const start = await handle.boundingBox();
+  const target = await page.locator(".playlist-track").first().boundingBox();
+  const session = await page.context().newCDPSession(page);
+  const from = { x: start.x + start.width / 2, y: start.y + start.height / 2 };
+  const to = { x: target.x + target.width / 2, y: target.y + 5 };
+  await session.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [from],
+  });
+  for (let step = 1; step <= 12; step++)
+    await session.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [
+        {
+          x: from.x + ((to.x - from.x) * step) / 12,
+          y: from.y + ((to.y - from.y) * step) / 12,
+        },
+      ],
+    });
+  await session.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+  await expect(page.locator(".playlist-track-info strong").first()).toHaveText(
+    "First audio",
+  );
+  await expect(page.locator("#playlist-tracks")).toHaveAttribute(
+    "aria-busy",
+    "false",
+  );
+  await page.reload();
+  await expect(page.locator(".playlist-track-info strong").first()).toHaveText(
+    "First audio",
+  );
+  await page.screenshot({
+    path: "/tmp/mnemo-playlist-drag-mobile.png",
+    fullPage: true,
+  });
+});
+
+async function seedPlays(page, base, count, everyTrack = false) {
+  const headers = { "X-Mnemo-Client": "web" };
+  const data = await (
+    await page.request.get(`${base}/playlist`, { headers })
+  ).json();
+  for (const track of everyTrack ? data.items : data.items.slice(0, 1)) {
+    for (let index = 0; index < count; index++) {
+      const response = await page.request.post(
+        `${base}/playlist/${track.note_id}/progress`,
+        {
+          headers,
+          data: {
+            version: track.version,
+            event_id: randomUUID(),
+            position: 0,
+            listened: 0,
+            completed: true,
+          },
+        },
+      );
+      expect(response.ok()).toBeTruthy();
+    }
+  }
+  return data.items;
+}
+
+test("finishing the goal moves a track to completed and changing the goal reclassifies without losing listens", async ({
+  page,
+}) => {
+  const { base } = await setup(page, 0.8);
+  await seedPlays(page, base, 9);
+  await page.reload();
+  await expect(page.locator("#playlist-tracks .playlist-track")).toHaveCount(2);
+  await expect(page.locator("#playlist-completed")).toBeHidden();
+  await page.locator("#playlist-tracks .playlist-track-play").first().click();
+  await expect(
+    page.locator("#playlist-completed-tracks .playlist-track"),
+  ).toHaveCount(1);
+  await expect(page.locator("#playlist-completed-count")).toHaveText("1");
+  await expect(page.locator("#playlist-tracks .playlist-track")).toHaveCount(1);
+  await expect(page.locator("#playlist-completed-tracks")).toContainText(
+    "10/10 escutas",
+  );
+  await page.locator("#playlist-goal").selectOption("20");
+  await expect(page.locator("#playlist-completed")).toBeHidden();
+  await expect(page.locator("#playlist-tracks .playlist-track")).toHaveCount(2);
+  await expect(page.locator("#playlist-tracks")).toContainText("10/20 escutas");
+  await page.reload();
+  await expect(page.locator("#playlist-goal")).toHaveValue("20");
+  await expect(page.locator("#playlist-tracks .playlist-track")).toHaveCount(2);
+  await page.locator("#playlist-goal").selectOption("5");
+  await expect(page.locator("#playlist-completed-tracks")).toContainText(
+    "10/5 escutas",
+  );
+  await page.screenshot({
+    path: "/tmp/mnemo-playlist-completed.png",
+    fullPage: true,
+  });
+});
+
+test("completed tracks support ordering and a higher goal keeps playback running", async ({
+  page,
+}) => {
+  const { base } = await setup(page, 8);
+  await seedPlays(page, base, 10, true);
+  await page.reload();
+  await expect(
+    page.locator("#playlist-completed-tracks .playlist-track"),
+  ).toHaveCount(2);
+  await expect(page.locator("#playlist-pending-empty")).toBeVisible();
+  const handle = page.getByRole("button", {
+    name: "Reordenar: First audio",
+    exact: true,
+  });
+  await handle.focus();
+  await handle.press("Space");
+  await handle.press("ArrowUp");
+  await handle.press("Space");
+  await expect(
+    page
+      .locator("#playlist-completed-tracks .playlist-track-info strong")
+      .first(),
+  ).toHaveText("First audio");
+  await page.reload();
+  await expect(
+    page
+      .locator("#playlist-completed-tracks .playlist-track-info strong")
+      .first(),
+  ).toHaveText("First audio");
+  await page
+    .locator("#playlist-completed-tracks .playlist-track-play")
+    .first()
+    .click();
+  await expect
+    .poll(() => page.locator("#playlist-audio").evaluate((a) => a.currentTime))
+    .toBeGreaterThan(0.2);
+  const source = await page.locator("#playlist-audio").evaluate((a) => a.src);
+  await page.locator("#playlist-goal").selectOption("20");
+  await expect(page.locator("#playlist-tracks .playlist-track")).toHaveCount(2);
+  expect(
+    await page.locator("#playlist-audio").evaluate((a) => !a.paused && a.src),
+  ).toBe(source);
+  await expect(page.locator("#playlist-completed")).toBeHidden();
 });

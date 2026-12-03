@@ -3,6 +3,282 @@
 (() => {
   if (!isPlaylistPage) return;
   const audio = $("playlist-audio");
+  const iconPaths = {
+    play: '<path d="m9 5 11 7-11 7z" fill="currentColor" stroke="none"/>',
+    pause:
+      '<rect x="7" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/>',
+    previous: '<path d="M6 5v14m13-14L8 12l11 7z"/>',
+    next: '<path d="M18 5v14M5 5l11 7-11 7z"/>',
+    shuffle:
+      '<path d="M3 6h3c5 0 7 12 12 12h3m-4-4 4 4-4 4M3 18h3c2 0 4-3 5-6s4-6 7-6h3m-4-4 4 4-4 4"/>',
+    backward:
+      '<path d="M4 9a9 9 0 1 0 3-5M4 3v6h6"/><text x="12" y="16" text-anchor="middle" font-size="10" fill="currentColor" stroke="none">5</text>',
+    forward:
+      '<path d="M20 9a9 9 0 1 1-3-5m3-1v6h-6"/><text x="12" y="16" text-anchor="middle" font-size="10" fill="currentColor" stroke="none">5</text>',
+    repeat:
+      '<path d="m17 2 4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4m14-1v2a3 3 0 0 1-3 3H3"/>',
+    volume:
+      '<path d="M11 5 6 9H3v6h3l5 4zm4 3a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>',
+    headphones:
+      '<path d="M3 14v-3a9 9 0 0 1 18 0v3M3 13h4v8H5a2 2 0 0 1-2-2zm18 0h-4v8h2a2 2 0 0 0 2-2z"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
+    list: '<path d="M3 5h13M3 10h10M3 15h7m8-7v11m0-8 3-1v8"/><ellipse cx="15" cy="19" rx="3" ry="2"/><ellipse cx="20" cy="18" rx="2" ry="2"/>',
+    grip: '<circle cx="9" cy="5" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="19" r="1"/>',
+    close: '<path d="m6 6 12 12M6 18 18 6"/>',
+  };
+  function icon(name) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    svg.innerHTML = iconPaths[name];
+    return svg;
+  }
+  for (const name of [
+    "shuffle",
+    "backward",
+    "previous",
+    "play",
+    "next",
+    "forward",
+  ])
+    $("playlist-" + name).replaceChildren(icon(name));
+  for (const [index, name] of ["list", "clock", "headphones"].entries())
+    document
+      .querySelectorAll(".playlist-metrics > div > span")
+      [index].prepend(icon(name));
+  document
+    .querySelector(".playlist-volume label")
+    .replaceChildren(icon("volume"));
+  const repeat = $("playlist-repeat");
+  const repeatToggle = element("button", "playlist-repeat-toggle");
+  repeatToggle.type = "button";
+  repeatToggle.append(icon("repeat"));
+  repeatToggle.setAttribute("aria-label", "Repetição: desligada");
+  repeatToggle.setAttribute("aria-pressed", "false");
+  document.querySelector(".playlist-repeat-label").hidden = true;
+  document.querySelector(".playlist-controls").append(repeatToggle);
+  const modes = ["off", "all", "one"],
+    modeLabels = ["desligada", "playlist", "faixa"];
+  repeatToggle.addEventListener("click", () => {
+    const index = (modes.indexOf(repeat.value) + 1) % modes.length;
+    repeat.value = modes[index];
+    repeatToggle.setAttribute("aria-pressed", String(index !== 0));
+    repeatToggle.setAttribute("aria-label", `Repetição: ${modeLabels[index]}`);
+    repeatToggle.title = `Repetição: ${modeLabels[index]}`;
+    const badge = repeatToggle.querySelector(".playlist-repeat-one");
+    badge?.remove();
+    if (index === 2)
+      repeatToggle.append(element("span", "playlist-repeat-one", "1"));
+  });
+  repeatToggle.title = "Repetição: desligada";
+  $("playlist-volume").setAttribute("aria-label", "Volume");
+  const instructions = element(
+    "p",
+    "playlist-sr-only",
+    "Arraste a alça para reordenar. No teclado, pressione Espaço, use as setas e pressione Espaço para salvar. Escape cancela.",
+  );
+  instructions.id = "playlist-drag-instructions";
+  const dragStatus = element("p", "playlist-sr-only");
+  dragStatus.setAttribute("role", "status");
+  $("playlist-tracks").before(instructions, dragStatus);
+  let activeDrag = null;
+  async function commitMove(row, track, token) {
+    const rows = [...row.parentElement.children];
+    const position = rows.indexOf(row);
+    const neighbor = rows[position + 1] || rows[position - 1];
+    const newOrder = tracks
+      .map((t) => t.note_id)
+      .filter((id) => id !== track.note_id);
+    const destination = neighbor
+      ? newOrder.indexOf(neighbor.dataset.noteId) + (rows[position + 1] ? 0 : 1)
+      : tracks.findIndex((t) => t.note_id === track.note_id);
+    newOrder.splice(destination, 0, track.note_id);
+    if (
+      token !== generation ||
+      newOrder.every((id, i) => tracks[i]?.note_id === id)
+    ) {
+      render();
+      return;
+    }
+    editing = true;
+    const scope = { ...context };
+    const index = rows.indexOf(row);
+    const next = rows[index + 1],
+      previous = rows[index - 1];
+    $("playlist-tracks").setAttribute("aria-busy", "true");
+    try {
+      await request(api(scope), {
+        global: true,
+        method: "PATCH",
+        body: {
+          action: "move",
+          note_id: track.note_id,
+          deck_id: scope.deckId || null,
+          ...(next
+            ? { before_note_id: next.dataset.noteId }
+            : { after_note_id: previous.dataset.noteId }),
+        },
+      });
+      if (token !== generation) return;
+      const byId = new Map(tracks.map((t) => [t.note_id, t]));
+      tracks = newOrder.map((id) => byId.get(id));
+      dragStatus.textContent = `${track.question}: posição ${index + 1}. Ordem salva.`;
+    } catch (error) {
+      if (token === generation)
+        notice(
+          "playlist-error",
+          `Não foi possível salvar a ordem. ${error.message}`,
+        );
+    } finally {
+      editing = false;
+      if (token === generation) {
+        $("playlist-tracks").setAttribute("aria-busy", "false");
+        render();
+        $("playlist-page")
+          .querySelector(
+            `[data-note-id="${CSS.escape(track.note_id)}"] .playlist-drag-handle`,
+          )
+          ?.focus({ preventScroll: true });
+      }
+    }
+  }
+  function dragHandle(row, track) {
+    const handle = element("button", "playlist-drag-handle");
+    handle.type = "button";
+    handle.append(icon("grip"));
+    handle.setAttribute("aria-label", `Reordenar: ${track.question}`);
+    handle.setAttribute("aria-describedby", instructions.id);
+    handle.title = "Arraste para reordenar";
+    handle.disabled = editing;
+    let pointer = null,
+      listeners;
+    handle.setAttribute("aria-pressed", "false");
+    function focusHandle() {
+      $("playlist-page")
+        .querySelector(
+          `[data-note-id="${CSS.escape(track.note_id)}"] .playlist-drag-handle`,
+        )
+        ?.focus({ preventScroll: true });
+    }
+    function finish(cancel = false) {
+      if (!activeDrag || activeDrag.row !== row) return;
+      const token = activeDrag.token;
+      activeDrag = null;
+      row.classList.remove("dragging");
+      handle.setAttribute("aria-pressed", "false");
+      if (cancel || token !== generation) {
+        render();
+        if (token === generation) focusHandle();
+      } else commitMove(row, track, token);
+    }
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || editing || loading || activeDrag) return;
+      pointer = {
+        x: event.clientX,
+        y: event.clientY,
+        id: event.pointerId,
+        token: generation,
+        lastY: event.clientY,
+      };
+      listeners = new AbortController();
+      document.addEventListener("pointermove", movePointer, {
+        signal: listeners.signal,
+      });
+      document.addEventListener(
+        "pointerup",
+        () => {
+          pointer = null;
+          listeners.abort();
+          finish();
+        },
+        { signal: listeners.signal },
+      );
+      document.addEventListener(
+        "pointercancel",
+        () => {
+          pointer = null;
+          listeners.abort();
+          finish(true);
+        },
+        { signal: listeners.signal },
+      );
+      handle.setPointerCapture(event.pointerId);
+    });
+    function movePointer(event) {
+      if (!pointer || pointer.id !== event.pointerId) return;
+      if (pointer.token !== generation || !row.isConnected) {
+        listeners.abort();
+        pointer = null;
+        return;
+      }
+      if (!activeDrag) {
+        if (
+          Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) < 5
+        )
+          return;
+        activeDrag = { row, token: generation };
+        row.classList.add("dragging");
+        handle.setAttribute("aria-pressed", "true");
+      }
+      const target = document
+        .elementFromPoint(event.clientX, event.clientY)
+        ?.closest(".playlist-track");
+      if (
+        target &&
+        target !== row &&
+        target.parentElement === row.parentElement
+      ) {
+        const bounds = target.getBoundingClientRect();
+        row.parentElement.insertBefore(
+          row,
+          event.clientY < bounds.top + bounds.height / 2
+            ? target
+            : target.nextSibling,
+        );
+      }
+      const direction = event.clientY - pointer.lastY;
+      pointer.lastY = event.clientY;
+      if (event.clientY < 80 && direction < 0) window.scrollBy(0, -18);
+      else if (event.clientY > innerHeight - 80 && direction > 0)
+        window.scrollBy(0, 18);
+    }
+    handle.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && activeDrag?.row === row) {
+        event.preventDefault();
+        finish(true);
+        return;
+      }
+      if (event.key === " " || event.key === "Enter") {
+        event.preventDefault();
+        if (activeDrag?.row === row) finish();
+        else if (!editing && !loading && !activeDrag) {
+          activeDrag = { row, token: generation };
+          row.classList.add("dragging");
+          handle.setAttribute("aria-pressed", "true");
+          dragStatus.textContent =
+            "Faixa selecionada. Use as setas para mover.";
+        }
+      }
+      if (
+        activeDrag?.row === row &&
+        ["ArrowUp", "ArrowDown"].includes(event.key)
+      ) {
+        event.preventDefault();
+        const sibling =
+          event.key === "ArrowUp"
+            ? row.previousElementSibling
+            : row.nextElementSibling;
+        if (sibling)
+          row.parentElement.insertBefore(
+            row,
+            event.key === "ArrowUp" ? sibling : sibling.nextSibling,
+          );
+        dragStatus.textContent = `Posição ${[...row.parentElement.children].indexOf(row) + 1}.`;
+      }
+    });
+    return handle;
+  }
+
   let context = null,
     controller,
     generation = 0;
@@ -153,6 +429,9 @@
     selected.position = body.position;
     if (completed) {
       selected.plays++;
+      if (selected.plays === goal)
+        $("playlist-goal-status").textContent =
+          `${selected.question} atingiu a meta de ${goal} escutas e foi para Meta concluída.`;
       render();
     }
     savePending();
@@ -215,7 +494,7 @@
   }
   function updatePlayer() {
     const playing = !audio.paused && !audio.ended;
-    $("playlist-play").textContent = playing ? "Ⅱ" : "▶";
+    $("playlist-play").replaceChildren(icon(playing ? "pause" : "play"));
     $("playlist-play").setAttribute(
       "aria-label",
       playing ? "Pausar" : "Reproduzir",
@@ -243,11 +522,13 @@
     $("playlist-title").textContent = selected?.question || "Escolha uma faixa";
     $("playlist-subtitle").textContent =
       selected?.answer || "Os áudios dos seus cards aparecem abaixo.";
-    for (const row of $("playlist-tracks").children) {
+    for (const row of document.querySelectorAll(
+      "#playlist-page .playlist-track",
+    )) {
       const active = row.dataset.noteId === selected?.note_id;
       row.classList.toggle("active", active);
       const button = row.querySelector(".playlist-track-play");
-      button.textContent = active && playing ? "Ⅱ" : "▶";
+      button.replaceChildren(icon(active && playing ? "pause" : "play"));
       button.setAttribute(
         "aria-label",
         `${active && playing ? "Pausar" : "Ouvir"}: ${row.dataset.question}`,
@@ -255,13 +536,16 @@
     }
   }
   function render() {
-    const list = $("playlist-tracks");
+    if (activeDrag) return;
+    const list = $("playlist-tracks"),
+      completedList = $("playlist-completed-tracks");
     list.replaceChildren();
-    tracks.forEach((track, index) => {
+    completedList.replaceChildren();
+    tracks.forEach((track) => {
       const row = element("li", "playlist-track");
       row.dataset.noteId = track.note_id;
       row.dataset.question = track.question;
-      const play = element("button", "playlist-track-play", "▶");
+      const play = element("button", "playlist-track-play");
       play.type = "button";
       play.addEventListener("click", () => {
         if (selected?.note_id === track.note_id && audio.src) toggle();
@@ -283,32 +567,35 @@
       );
       info.append(progress);
       const controls = element("div", "playlist-track-actions");
-      for (const [action, icon, label, disabled] of [
-        ["up", "↑", "Mover para cima", index === 0],
-        [
-          "down",
-          "↓",
-          "Mover para baixo",
-          index === tracks.length - 1 && nextOffset === null,
-        ],
-        ["remove", "×", "Remover da playlist", false],
-      ]) {
-        const button = element("button", "text-button", icon);
-        button.type = "button";
-        button.disabled = disabled || editing;
-        button.setAttribute("aria-label", `${label}: ${track.question}`);
-        button.title = label;
-        button.addEventListener("click", () => edit(action, track));
-        controls.append(button);
-      }
+      const remove = element("button", "text-button");
+      remove.type = "button";
+      remove.disabled = editing;
+      remove.append(icon("close"));
+      remove.setAttribute(
+        "aria-label",
+        `Remover da playlist: ${track.question}`,
+      );
+      remove.title = "Remover da playlist";
+      remove.addEventListener("click", () => edit("remove", track));
+      controls.append(remove);
       const length = element(
         "span",
         "playlist-track-duration",
         track.duration ? clock(track.duration) : "—",
       );
-      row.append(play, info, length, controls);
-      list.append(row);
+      row.append(dragHandle(row, track), play, info, length, controls);
+      (track.plays >= goal ? completedList : list).append(row);
     });
+    const completedCount = completedList.children.length;
+    $("playlist-pending-count").textContent = list.children.length;
+    $("playlist-completed-count").textContent = completedCount;
+    $("playlist-completed").hidden = !completedCount;
+    $("playlist-pending-empty").hidden =
+      list.children.length > 0 || total === 0;
+    $("playlist-pending-empty").textContent =
+      nextOffset !== null
+        ? "As faixas carregadas já atingiram a meta. Carregue mais para ver o restante."
+        : "Todas as faixas atingiram a meta atual. Aumente a meta para continuar.";
     $("playlist-loaded").textContent = `${tracks.length}/${total}`;
     $("playlist-empty").hidden = total > 0;
     $("playlist-more").hidden = nextOffset === null;
@@ -533,6 +820,7 @@
     const fresh = { learner: state.learner, deckId: state.deckId };
     if (context?.learner === fresh.learner && context?.deckId === fresh.deckId)
       return;
+    activeDrag = null;
     release();
     controller?.abort();
     controller = new AbortController();
@@ -600,6 +888,9 @@
   });
   $("playlist-goal").addEventListener("change", (event) => {
     goal = Number(event.target.value);
+    activeDrag = null;
+    $("playlist-goal-status").textContent =
+      `Meta atualizada para ${goal} escutas. As faixas foram reorganizadas.`;
     try {
       localStorage.setItem("mnemo.playlist.goal", goal);
     } catch {}

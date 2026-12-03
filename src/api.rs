@@ -904,7 +904,7 @@ pub async fn playlist_edit(
             .call(
                 "playlist_edit",
                 Some(&learner),
-                json!({"action":input.action,"note_id":input.note_id,"deck_id":input.deck_id}),
+                json!({"action":input.action,"note_id":input.note_id,"deck_id":input.deck_id,"before_note_id":input.before_note_id,"after_note_id":input.after_note_id}),
             )
             .await?,
     ))

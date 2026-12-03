@@ -161,7 +161,9 @@ que não existem mais na coleção não entram na lista.
 
 O player oferece reprodução contínua, anterior/próximo, avanço e retorno de cinco
 segundos, busca pela barra, volume, modo aleatório e repetição de faixa ou da lista.
-A lista permite reordenar faixas e removê-las apenas da playlist; **Restaurar
+A lista permite arrastar as faixas pela alça, com mouse ou toque, e removê-las
+apenas da playlist. No teclado, selecione a alça, pressione Espaço, use as setas
+e confirme com Espaço; Escape cancela. A ordem é salva sem interromper o áudio; **Restaurar
 removidas** recupera as faixas do baralho selecionado. Nenhuma dessas ações exclui
 cards nem registra avaliações no Anki.
 
@@ -170,7 +172,11 @@ do histórico de revisões. É preciso iniciar a reprodução manualmente ao vol
 à página. O progresso é sincronizado durante a reprodução e ao pausar; falhas de
 conexão deixam eventos pendentes no navegador para uma nova tentativa, sem contar
 uma escuta duas vezes. Pular a barra não soma o trecho pulado ao tempo ouvido nem
-conclui uma escuta. A meta visual de 5, 10 ou 20 escutas é uma preferência local.
+conclui uma escuta. A meta de 5, 10 ou 20 escutas é uma preferência local. Ao atingir a
+meta, a faixa passa automaticamente para **Meta concluída**, abaixo de **Em
+andamento**. Aumentar a meta traz de volta as faixas abaixo do novo valor;
+diminuí-la reclassifica as que já atingiram esse valor. O histórico de escutas é
+preservado, e as faixas podem ser reordenadas dentro de cada grupo.
 
 A duração é extraída dos arquivos no servidor e armazenada em cache. Quando o
 formato não fornece duração reconhecível, a página informa quantas faixas ainda
@@ -187,8 +193,9 @@ A API autenticada oferece:
 
 - `GET /v1/learners/{learner}/playlist?deck_id=...&offset=0&limit=50`:
   faixas, duração, tempo ouvido e próxima página (`limit` de 1 a 100).
-- `PATCH /v1/learners/{learner}/playlist`: ações `up`, `down`, `remove` e
-  `restore`, com `note_id` e `deck_id` quando aplicáveis.
+- `PATCH /v1/learners/{learner}/playlist`: ações `move`, `up`, `down`, `remove` e
+  `restore`, com `note_id` e `deck_id` quando aplicáveis. `move` recebe `before_note_id` ou
+  `after_note_id` para indicar o destino.
 - `POST /v1/learners/{learner}/playlist/{note_id}/progress`: posição, tempo ouvido,
   término e versão do áudio, com `event_id` único para repetir a mesma requisição
   com segurança. Reutilizar o identificador com outro conteúdo retorna conflito.
