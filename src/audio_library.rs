@@ -19,6 +19,7 @@ use utoipa::ToSchema;
 pub const MAX_UPLOAD: usize = 100 * 1024 * 1024;
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct AudioTrack {
+    pub transcript: String,
     pub id: String,
     pub title: String,
     pub description: String,
@@ -64,6 +65,7 @@ pub struct AudioEdit {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AudioDetails {
+    pub transcript: Option<String>,
     pub title: String,
     #[serde(default)]
     pub description: String,
@@ -124,7 +126,7 @@ pub async fn update(
             .call(
                 "audio_library_update",
                 Some(&learner),
-                json!({"audio_id":id,"title":input.title,"description":input.description}),
+                json!({"audio_id":id,"title":input.title,"description":input.description,"transcript":input.transcript}),
             )
             .await?,
     ))

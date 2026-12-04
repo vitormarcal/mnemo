@@ -3,6 +3,8 @@
 (() => {
   if (!isPlaylistPage) return;
   const audio = $("playlist-audio");
+  let transcriptKey = null,
+    transcriptOpen = false;
   let source = "cards";
   try {
     if (localStorage.getItem("mnemo.playlist.source") === "library")
@@ -44,6 +46,9 @@
     list: '<path d="M3 5h13M3 10h10M3 15h7m8-7v11m0-8 3-1v8"/><ellipse cx="15" cy="19" rx="3" ry="2"/><ellipse cx="20" cy="18" rx="2" ry="2"/>',
     grip: '<circle cx="9" cy="5" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="19" r="1"/>',
     more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+    eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+    eyeOff:
+      '<path d="m3 3 18 18M10 5c7-1 12 7 12 7a20 20 0 0 1-4 4M6 6a20 20 0 0 0-4 6s4 7 10 7a12 12 0 0 0 5-1m-7-8a3 3 0 0 0 4 4"/>',
     close: '<path d="m6 6 12 12M6 18 18 6"/>',
   };
   function icon(name) {
@@ -581,7 +586,36 @@
     coverage = [];
     checkpoint();
   }
+  function updateTranscript() {
+    const key =
+      selected && scopeIsLibrary()
+        ? `${context.learner}:${selected.note_id}`
+        : null;
+    if (key !== transcriptKey) {
+      transcriptKey = key;
+      transcriptOpen = false;
+    }
+    const text = key ? selected.transcript || "" : "";
+    $("playlist-transcript").hidden = !text.trim();
+    $("playlist-transcript-text").textContent = text;
+    $("playlist-transcript-text").hidden = !transcriptOpen;
+    $("playlist-transcript-toggle").setAttribute(
+      "aria-expanded",
+      String(transcriptOpen),
+    );
+    $("playlist-transcript-toggle").querySelector("span").textContent =
+      transcriptOpen ? "Ocultar transcrição" : "Mostrar transcrição";
+    const svg = $("playlist-transcript-toggle").querySelector("svg");
+    svg.replaceChildren();
+    const drawing = icon(transcriptOpen ? "eyeOff" : "eye");
+    while (drawing.firstChild) svg.append(drawing.firstChild);
+  }
+  $("playlist-transcript-toggle").addEventListener("click", () => {
+    transcriptOpen = !transcriptOpen;
+    updateTranscript();
+  });
   function updatePlayer() {
+    updateTranscript();
     const playing = !audio.paused && !audio.ended;
     $("playlist-play").replaceChildren(
       icon(playing ? "pause" : "play"),
@@ -1394,6 +1428,7 @@
     detailTrack = { ...track, scope: { ...context } };
     $("audio-library-title").value = track.question;
     $("audio-library-description").value = track.answer;
+    $("audio-library-transcript").value = track.transcript || "";
     notice("audio-library-details-error", "");
     $("audio-library-details-dialog").showModal();
   }
@@ -1411,6 +1446,7 @@
         body: {
           title: $("audio-library-title").value,
           description: $("audio-library-description").value,
+          transcript: $("audio-library-transcript").value,
         },
       });
       $("audio-library-details-dialog").close();

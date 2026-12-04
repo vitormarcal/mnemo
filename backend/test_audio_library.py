@@ -140,6 +140,59 @@ class AudioLibraryTests(unittest.TestCase):
         self.assertTrue(path.exists())
         self.assertEqual(self.call("audio_library")["items"][0]["position"], 0.5)
 
+    def test_transcript_migration_edit_preservation_and_clear(self):
+        import sqlite3
+        from contextlib import closing
+
+        track = self.upload()
+        self.call(
+            "audio_library_progress",
+            note_id=track["id"],
+            version=track["version"],
+            event_id="transcript-event",
+            position=0.5,
+            listened=0.5,
+            completed=True,
+        )
+        profile_path = (
+            Path(self.root.name)
+            / hashlib.sha256(b"listener").hexdigest()
+            / "mnemo.sqlite3"
+        )
+        self.backend.close()
+        with closing(sqlite3.connect(profile_path)) as database:
+            database.execute("ALTER TABLE audio_library_items DROP COLUMN transcript")
+            database.commit()
+        self.backend = Backend(self.root.name)
+        migrated = self.call("audio_library")["items"][0]
+        self.assertEqual(migrated["transcript"], "")
+        self.assertEqual(migrated["plays"], 1)
+        story = "One day, they went into the woods.\r\n\r\n<script>Plain text</script>"
+        updated = self.call(
+            "audio_library_update",
+            audio_id=track["id"],
+            title="Story",
+            transcript=story,
+        )
+        self.assertEqual(updated["transcript"], story.replace("\r\n", "\n"))
+        self.assertEqual(updated["version"], track["version"])
+        self.assertEqual(updated["plays"], 1)
+        preserved = self.call(
+            "audio_library_update", audio_id=track["id"], title="Renamed"
+        )
+        self.assertEqual(preserved["transcript"], updated["transcript"])
+        with self.assertRaises(Error):
+            self.call(
+                "audio_library_update",
+                audio_id=track["id"],
+                title="Renamed",
+                transcript="x" * 200001,
+            )
+        cleared = self.call(
+            "audio_library_update", audio_id=track["id"], title="Renamed", transcript=""
+        )
+        self.assertEqual(cleared["transcript"], "")
+
     def test_invalid_media_deletion_confirmation_and_paging(self):
         track = self.upload()
         file = Path(self.root.name) / "bad.wav"

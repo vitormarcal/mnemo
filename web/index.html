@@ -321,6 +321,30 @@
           </div>
           <audio id="playlist-audio" preload="metadata"></audio>
         </section>
+        <section
+          id="playlist-transcript"
+          class="playlist-transcript"
+          hidden
+          aria-label="Transcrição do áudio"
+        >
+          <button
+            id="playlist-transcript-toggle"
+            type="button"
+            aria-expanded="false"
+            aria-controls="playlist-transcript-text"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" />
+              <circle cx="12" cy="12" r="3" />
+            </svg>
+            <span>Mostrar transcrição</span>
+          </button>
+          <div
+            id="playlist-transcript-text"
+            class="playlist-transcript-text"
+            hidden
+          ></div>
+        </section>
         <p
           id="playlist-playback-status"
           class="playlist-playback-status"
@@ -496,6 +520,15 @@
         <label for="audio-library-description"
           >Descrição <span class="optional">opcional</span></label
         ><input id="audio-library-description" maxlength="1000" />
+        <label for="audio-library-transcript"
+          >Transcrição <span class="optional">opcional</span></label
+        >
+        <textarea
+          id="audio-library-transcript"
+          rows="7"
+          maxlength="200000"
+          placeholder="Cole ou escreva a transcrição do áudio."
+        ></textarea>
         <p
           id="audio-library-details-error"
           class="notice error"

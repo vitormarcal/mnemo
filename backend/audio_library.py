@@ -51,8 +51,15 @@ class AudioLibrary(Playlist):
             id TEXT PRIMARY KEY, title TEXT NOT NULL, description TEXT NOT NULL,
             filename TEXT NOT NULL UNIQUE, content_type TEXT NOT NULL,
             digest TEXT NOT NULL UNIQUE, duration REAL, size INTEGER NOT NULL,
-            created INTEGER NOT NULL
+            created INTEGER NOT NULL, transcript TEXT NOT NULL DEFAULT ''
         )""")
+        columns = {
+            row[1] for row in self.db.execute("PRAGMA table_info(audio_library_items)")
+        }
+        if "transcript" not in columns:
+            self.db.execute(
+                "ALTER TABLE audio_library_items ADD COLUMN transcript TEXT NOT NULL DEFAULT ''"
+            )
 
     def item(self, audio_id):
         if not isinstance(audio_id, str) or not re.fullmatch(r"[0-9a-f]{32}", audio_id):
@@ -134,7 +141,7 @@ class AudioLibrary(Playlist):
             finally:
                 os.close(directory)
             self.db.execute(
-                "INSERT INTO audio_library_items VALUES(?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO audio_library_items(id,title,description,filename,content_type,digest,duration,size,created) VALUES(?,?,?,?,?,?,?,?,?)",
                 (
                     audio_id,
                     title,
@@ -162,6 +169,7 @@ class AudioLibrary(Playlist):
             "note_id": row["id"],
             "question": row["title"],
             "answer": row["description"],
+            "transcript": row["transcript"],
             "version": row["digest"],
             "duration": row["duration"],
             "position": progress["position"] if progress else 0,
@@ -205,12 +213,18 @@ class AudioLibrary(Playlist):
         result["resume_audio_id"] = result.pop("resume_note_id")
         return result
 
-    def update(self, audio_id, title, description=""):
-        self.item(audio_id)
+    def update(self, audio_id, title, description="", transcript=None):
+        existing = self.item(audio_id)
         title, description = text(title, 200, True), text(description, 1000)
+        if transcript is None:
+            transcript = existing["transcript"]
+        else:
+            if isinstance(transcript, str):
+                transcript = transcript.replace("\r\n", "\n").replace("\r", "\n")
+            transcript = text(transcript, 200000)
         self.db.execute(
-            "UPDATE audio_library_items SET title=?,description=? WHERE id=?",
-            (title, description, audio_id),
+            "UPDATE audio_library_items SET title=?,description=?,transcript=? WHERE id=?",
+            (title, description, transcript, audio_id),
         )
         return self.public_track(self.track(self.item(audio_id)))
 

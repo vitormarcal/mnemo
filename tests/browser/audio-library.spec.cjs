@@ -285,3 +285,77 @@ test("library pagination and drag ordering prioritize unfinished standalone trac
     page.locator("#playlist-tracks .playlist-track-info strong").nth(1),
   ).toHaveText(title);
 });
+
+test("basic transcript is editable, safe text, collapsible and follows the selected library audio", async ({
+  page,
+}) => {
+  await open(page);
+  await library(page);
+  await add(page, [
+    { name: "Without transcript.wav", mimeType: "audio/wav", buffer: wav(20) },
+    {
+      name: "Goldilocks and the Three Bears.wav",
+      mimeType: "audio/wav",
+      buffer: wav(21),
+    },
+  ]);
+  await expect(page.locator("#playlist-transcript")).toBeHidden();
+  await options(page, "Goldilocks and the Three Bears", "Editar detalhes");
+  const transcript =
+    "One day, after they had made their beds, they took a walk in the woods.\n\n<b>This is plain text.</b>";
+  await page.locator("#audio-library-transcript").fill(transcript);
+  await page.locator("#audio-library-details-save").click();
+  await expect(
+    page.getByRole("button", { name: "Mostrar transcrição", exact: true }),
+  ).toBeVisible();
+  await expect(page.locator("#playlist-transcript-text")).toBeHidden();
+  await page
+    .getByRole("button", { name: "Mostrar transcrição", exact: true })
+    .click();
+  await expect(page.locator("#playlist-transcript-text")).toHaveText(
+    transcript,
+  );
+  await expect(page.locator("#playlist-transcript-text b")).toHaveCount(0);
+  await page.locator(".playlist-track-play").first().click();
+  await expect
+    .poll(() => page.locator("#playlist-audio").evaluate((a) => !a.paused))
+    .toBe(true);
+  await page
+    .getByRole("button", { name: "Ocultar transcrição", exact: true })
+    .click();
+  expect(await page.locator("#playlist-audio").evaluate((a) => a.paused)).toBe(
+    false,
+  );
+  await page
+    .getByRole("button", { name: "Mostrar transcrição", exact: true })
+    .click();
+  await page.screenshot({
+    path: "/tmp/mnemo-audio-transcript.png",
+    fullPage: true,
+  });
+  await page.locator(".playlist-track-play").last().click();
+  await expect(page.locator("#playlist-transcript")).toBeHidden();
+  await page.locator(".playlist-track-play").first().click();
+  await expect(page.locator("#playlist-transcript-toggle")).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  await page.reload();
+  await expect(
+    page.getByRole("button", { name: "Mostrar transcrição", exact: true }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Mostrar transcrição", exact: true })
+    .click();
+  await expect(page.locator("#playlist-transcript-text")).toHaveText(
+    transcript,
+  );
+  await page.setViewportSize({ width: 375, height: 812 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth > innerWidth,
+    ),
+  ).toBe(false);
+  await page.getByRole("tab", { name: "Cards", exact: true }).click();
+  await expect(page.locator("#playlist-transcript")).toBeHidden();
+});

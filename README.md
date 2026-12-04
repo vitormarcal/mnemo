@@ -170,6 +170,11 @@ reproduzido automaticamente.
 
 Na biblioteca, o menu **⋯** permite editar título e descrição, remover a faixa
 apenas da playlist ou excluir o arquivo e seu progresso mediante confirmação.
+Em **Editar detalhes**, o campo opcional **Transcrição** permite colar ou escrever
+o texto do áudio. Quando preenchido, **Mostrar transcrição** aparece abaixo do
+player; o botão oculta/mostra o texto sem interromper a reprodução. A transcrição
+começa recolhida ao selecionar outro áudio e não aparece na aba Cards. É texto
+manual, sem geração automática nem sincronização por tempo.
 Editar os detalhes preserva as escutas. Arquivos idênticos são detectados por
 SHA-256 e não são adicionados duas vezes ao mesmo perfil. Há estados individuais
 para envios em lote: arquivos já enviados não são reenviados ao tentar novamente.
@@ -204,7 +209,8 @@ Os endpoints de biblioteca são autenticados e isolados por perfil:
   `title` opcional e `description` opcional, limite de 100 MiB por arquivo.
 - `PATCH /v1/learners/{learner}/audio-library`: organiza a fila com `action`,
   `audio_id` e `before_audio_id`/`after_audio_id` quando aplicável.
-- `PATCH /v1/learners/{learner}/audio-library/{id}`: altera título e descrição.
+- `PATCH /v1/learners/{learner}/audio-library/{id}`: altera título, descrição e
+  `transcript` opcional. Omitir `transcript` preserva o texto; `""` o remove.
 - `DELETE /v1/learners/{learner}/audio-library/{id}`: exclui com `confirm=true`.
 - `GET /v1/learners/{learner}/audio-library/{id}/audio`: entrega o arquivo.
 - `POST /v1/learners/{learner}/audio-library/{id}/progress`: registra escuta com

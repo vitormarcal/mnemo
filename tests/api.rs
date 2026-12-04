@@ -1544,6 +1544,27 @@ async fn independent_audio_upload_streaming_ranges_and_profile_scope() {
     )
     .await;
     assert_eq!(page["listened"].as_f64(), Some(1.0));
+    let (status, updated) = call(
+        &app.router,
+        "PATCH",
+        &format!("/v1/learners/alice/audio-library/{id}"),
+        json!({"title":"Story","transcript":"One day.\nA second paragraph."}),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(updated["transcript"], "One day.\nA second paragraph.");
+    assert_eq!(updated["listened"].as_f64(), Some(1.0));
+    assert_eq!(updated["version"], track["version"]);
+    let (_, preserved) = call(
+        &app.router,
+        "PATCH",
+        &format!("/v1/learners/alice/audio-library/{id}"),
+        json!({"title":"Renamed"}),
+        None,
+    )
+    .await;
+    assert_eq!(preserved["transcript"], updated["transcript"]);
     let (status, _) = call(
         &app.router,
         "DELETE",
