@@ -1960,17 +1960,6 @@ body:not(.library-page) .stat {
   align-items: center;
   gap: 8px;
 }
-.playlist-list-heading label {
-  font-size: 11px;
-  color: #87909c;
-}
-.playlist-list-heading select,
-.playlist-list-heading input[type="number"] {
-  width: 55px;
-  padding: 4px;
-  min-height: 28px;
-  font-size: 11px;
-}
 .playlist-list-heading button {
   font-size: 11px;
 }
@@ -2393,12 +2382,6 @@ body:not(.library-page) .stat {
   margin: -12px 0 24px;
 }
 
-.playlist-list-heading input[type="number"] {
-  width: 84px;
-  text-align: center;
-  border-radius: 8px;
-}
-
 .playlist-controls {
   padding-bottom: 16px;
 }
@@ -2631,20 +2614,69 @@ body:not(.library-page) .stat {
   line-height: 1.6;
 }
 
-.playlist-list-heading > div {
-  flex-wrap: wrap;
+.playlist-settings {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
 }
-.playlist-gap-control {
+.playlist-setting {
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #fafcfb;
 }
-.playlist-gap-control label {
-  white-space: nowrap;
+.playlist-setting-copy {
+  display: grid;
+  gap: 4px;
 }
-#playlist-gap {
-  width: 105px;
-  min-height: 32px;
+.playlist-setting-copy label {
+  font-size: 13px;
+  font-weight: 500;
+}
+.playlist-setting-copy small {
+  font-size: 11px;
+  color: #87909c;
+  line-height: 1.4;
+}
+.playlist-setting-value {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.playlist-setting-value span {
+  font-size: 11px;
+  color: #68756f;
+}
+.playlist-settings #playlist-goal,
+.playlist-settings #playlist-gap {
+  margin: 0;
+  width: 74px;
+  min-height: 36px;
+  padding: 7px 8px;
   border-radius: 8px;
-  padding: 5px 8px;
+  background-color: white;
+  font-size: 13px;
+}
+.playlist-settings #playlist-goal {
+  text-align: center;
+}
+.playlist-settings #playlist-gap {
+  width: 110px;
+}
+@media (max-width: 700px) {
+  .playlist-settings {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .playlist-setting {
+    padding: 12px;
+  }
+  .playlist-list-heading > div {
+    flex-wrap: wrap;
+  }
 }

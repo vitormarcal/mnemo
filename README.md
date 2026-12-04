@@ -173,8 +173,8 @@ apenas da playlist ou excluir o arquivo e seu progresso mediante confirmação.
 Em **Editar detalhes**, o campo opcional **Transcrição** permite colar ou escrever
 o texto do áudio. Quando preenchido, **Mostrar transcrição** aparece abaixo do
 player; o botão oculta/mostra o texto sem interromper a reprodução. A transcrição
-começa recolhida ao selecionar outro áudio e não aparece na aba Cards. É texto
-manual, sem geração automática nem sincronização por tempo.
+começa recolhida ao selecionar outro áudio. Na biblioteca, é texto manual,
+sem geração automática nem sincronização por tempo.
 Editar os detalhes preserva as escutas. Arquivos idênticos são detectados por
 SHA-256 e não são adicionados duas vezes ao mesmo perfil. Há estados individuais
 para envios em lote: arquivos já enviados não são reenviados ao tentar novamente.
@@ -228,6 +228,10 @@ Na playlist, `Espaço` reproduz/pausa; `←` e `→` voltam/avançam cinco segun
 `Shift` + `←`/`→` muda para a faixa anterior/próxima, entre as faixas carregadas.
 Os atalhos aparecem nos controles, sem legenda adicional, e não interferem em
 campos de edição, sliders, diálogos ou na reordenação das faixas.
+Acima do player, **Meta por áudio** e **Pausa entre áudios** reúnem as preferências de escuta.
+Na aba Cards, **Mostrar transcrição** exibe a frase e a tradução do próprio card,
+sem interromper a reprodução. O texto começa oculto ao trocar de faixa.
+
 **Pausa entre áudios** oferece sem pausa, 2, 5 ou 10 segundos, com uma preferência
 local independente em cada aba. Ao terminar uma faixa, uma contagem regressiva
 dá tempo para repetir em voz alta antes da próxima faixa ou repetição. Esse tempo

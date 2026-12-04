@@ -925,3 +925,48 @@ test("repeat uses the gap and switching tabs cancels its scheduled playback", as
   ).toBeTruthy();
   await expect(page.locator("#playlist-gap")).toHaveValue("0");
 });
+
+test("card transcript follows the selected card and listening settings fit on mobile", async ({
+  page,
+}) => {
+  await setup(page, 20);
+  await expect(page.locator("#playlist-transcript-text")).toBeHidden();
+  await page
+    .getByRole("button", { name: "Mostrar transcrição", exact: true })
+    .click();
+  await expect(page.locator("#playlist-transcript-text")).toHaveText(
+    "Second audio\n\nTradução",
+  );
+  await page.locator(".playlist-track-play").last().click();
+  await expect(page.locator("#playlist-transcript-text")).toBeHidden();
+  await page
+    .getByRole("button", { name: "Mostrar transcrição", exact: true })
+    .click();
+  await expect(page.locator("#playlist-transcript-text")).toHaveText(
+    "First audio\n\nTradução",
+  );
+  expect(await page.locator("#playlist-audio").evaluate((a) => a.paused)).toBe(
+    false,
+  );
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(
+    page.getByRole("spinbutton", { name: "Meta por áudio", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("combobox", { name: "Pausa entre áudios", exact: true }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth > innerWidth,
+    ),
+  ).toBe(false);
+  await page.screenshot({
+    path: "/tmp/mnemo-listening-settings-mobile.png",
+    fullPage: true,
+  });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.screenshot({
+    path: "/tmp/mnemo-listening-settings-desktop.png",
+    fullPage: true,
+  });
+});

@@ -676,15 +676,18 @@
     checkpoint();
   }
   function updateTranscript() {
-    const key =
-      selected && scopeIsLibrary()
-        ? `${context.learner}:${selected.note_id}`
-        : null;
+    const key = selected
+      ? `${context.learner}:${context.source}:${selected.note_id}`
+      : null;
     if (key !== transcriptKey) {
       transcriptKey = key;
       transcriptOpen = false;
     }
-    const text = key ? selected.transcript || "" : "";
+    const text = key
+      ? scopeIsLibrary()
+        ? selected.transcript || ""
+        : [selected.question, selected.answer].filter(Boolean).join("\n\n")
+      : "";
     $("playlist-transcript").hidden = !text.trim();
     $("playlist-transcript-text").textContent = text;
     $("playlist-transcript-text").hidden = !transcriptOpen;

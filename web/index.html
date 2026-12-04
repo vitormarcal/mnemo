@@ -237,6 +237,48 @@
           role="status"
           hidden
         ></p>
+        <div
+          class="playlist-settings"
+          role="group"
+          aria-label="Preferências de escuta"
+        >
+          <div class="playlist-setting">
+            <div class="playlist-setting-copy">
+              <label for="playlist-goal">Meta por áudio</label>
+              <small id="playlist-goal-help"
+                >Escutas para concluir cada faixa</small
+              >
+            </div>
+            <div class="playlist-setting-value">
+              <input
+                id="playlist-goal"
+                type="number"
+                min="1"
+                max="9007199254740991"
+                step="1"
+                value="10"
+                inputmode="numeric"
+                required
+                aria-describedby="playlist-goal-help"
+              />
+              <span>escutas</span>
+            </div>
+          </div>
+          <div class="playlist-setting">
+            <div class="playlist-setting-copy">
+              <label for="playlist-gap">Pausa entre áudios</label>
+              <small id="playlist-gap-help"
+                >Tempo para repetir em voz alta</small
+              >
+            </div>
+            <select id="playlist-gap" aria-describedby="playlist-gap-help">
+              <option value="0">Sem pausa</option>
+              <option value="2">2 s</option>
+              <option value="5">5 s</option>
+              <option value="10">10 s</option>
+            </select>
+          </div>
+        </div>
         <section class="playlist-player" aria-label="Player de áudio">
           <div class="playlist-now">
             <strong id="playlist-title">Escolha uma faixa</strong
@@ -354,26 +396,6 @@
         <div class="playlist-list-heading">
           <h2>Suas faixas <span id="playlist-loaded"></span></h2>
           <div>
-            <label for="playlist-goal">Meta de escutas</label
-            ><input
-              id="playlist-goal"
-              type="number"
-              min="1"
-              max="9007199254740991"
-              step="1"
-              value="10"
-              inputmode="numeric"
-              required
-            />
-            <div class="playlist-gap-control">
-              <label for="playlist-gap">Pausa entre áudios</label>
-              <select id="playlist-gap">
-                <option value="0">Sem pausa</option>
-                <option value="2">2 s</option>
-                <option value="5">5 s</option>
-                <option value="10">10 s</option>
-              </select>
-            </div>
             <button
               id="playlist-restore"
               class="text-button"
