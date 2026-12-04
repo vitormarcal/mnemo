@@ -824,3 +824,104 @@ test("playlist shortcuts leave inputs, sliders, dialogs and drag handles to thei
     true,
   );
 });
+
+test("automatic transitions wait, can be paused, and manual skipping cancels the gap", async ({
+  page,
+}) => {
+  await setup(page, 0.5);
+  await page.locator("#playlist-gap").selectOption("2");
+  await page.locator(".playlist-track-play").first().click();
+  await expect(page.locator("#playlist-playback-status")).toContainText(
+    "Próximo áudio em",
+  );
+  await expect(page.locator("#playlist-play")).toHaveAttribute(
+    "aria-label",
+    "Pausar",
+  );
+  await page.locator("#playlist-play").click();
+  await page.waitForTimeout(2300);
+  await expect(page.locator("#playlist-playback-status")).toContainText(
+    "Reprodução pausada",
+  );
+  expect(
+    await page.locator("#playlist-audio").evaluate((a) => a.paused),
+  ).toBeTruthy();
+  await page.locator("#playlist-play").click();
+  await expect(page.locator("#playlist-playback-status")).toContainText(
+    "Fim da playlist",
+  );
+  await page.reload();
+  await expect(page.locator("#playlist-gap")).toHaveValue("2");
+  await page.locator(".playlist-track-play").first().click();
+  await expect(page.locator("#playlist-playback-status")).toContainText(
+    "Próximo áudio em",
+  );
+  await page.locator("#playlist-next").click();
+  await expect(page.locator("#playlist-playback-status")).toContainText(
+    "Fim da playlist",
+  );
+  await page.waitForTimeout(2300);
+  expect(
+    await page.locator("#playlist-audio").evaluate((a) => a.paused),
+  ).toBeTruthy();
+});
+
+test("two second gap delays the next audio and excludes silence from listening time", async ({
+  page,
+}) => {
+  const { base, headers } = await setup(page, 0.5);
+  await page.locator("#playlist-gap").selectOption("2");
+  await page.evaluate(() => {
+    window.audioTimes = [];
+    const a = document.getElementById("playlist-audio");
+    for (const type of ["play", "ended"])
+      a.addEventListener(type, () =>
+        window.audioTimes.push({ type, time: performance.now() }),
+      );
+  });
+  await page.locator(".playlist-track-play").first().click();
+  await expect(page.locator("#playlist-playback-status")).toContainText(
+    "Fim da playlist",
+  );
+  const events = await page.evaluate(() => window.audioTimes);
+  expect(events[2].type).toBe("play");
+  expect(events[2].time - events[1].time).toBeGreaterThanOrEqual(1950);
+  await expect
+    .poll(async () => {
+      const data = await (
+        await page.request.get(`${base}/playlist`, { headers })
+      ).json();
+      return data.items.reduce((n, t) => n + t.plays, 0);
+    })
+    .toBe(2);
+  const data = await (
+    await page.request.get(`${base}/playlist`, { headers })
+  ).json();
+  expect(data.listened).toBeLessThan(1.5);
+});
+
+test("repeat uses the gap and switching tabs cancels its scheduled playback", async ({
+  page,
+}) => {
+  await setup(page, 0.5);
+  await page.locator("#playlist-gap").selectOption("2");
+  await page.locator("#playlist-repeat").evaluate((select) => {
+    select.value = "one";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await page.locator(".playlist-track-play").first().click();
+  await expect(page.locator("#playlist-playback-status")).toContainText(
+    "Próximo áudio em",
+  );
+  await page
+    .getByRole("tab", { name: "Biblioteca de áudios", exact: true })
+    .click();
+  await expect(page.locator("#playlist-total")).toHaveText("0");
+  await page.waitForTimeout(2300);
+  expect(
+    await page
+      .locator("#playlist-audio")
+      .evaluate((a) => a.paused && !a.getAttribute("src")),
+  ).toBeTruthy();
+  await expect(page.locator("#playlist-gap")).toHaveValue("0");
+});

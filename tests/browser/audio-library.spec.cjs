@@ -359,3 +359,42 @@ test("basic transcript is editable, safe text, collapsible and follows the selec
   await page.getByRole("tab", { name: "Cards", exact: true }).click();
   await expect(page.locator("#playlist-transcript")).toBeHidden();
 });
+
+for (const seconds of [5, 10])
+  test(`library supports an independent ${seconds} second gap`, async ({
+    page,
+  }) => {
+    await open(page);
+    await page.locator("#playlist-gap").selectOption("2");
+    await library(page);
+    await expect(page.locator("#playlist-gap")).toHaveValue("0");
+    await add(page, [
+      { name: "One.wav", mimeType: "audio/wav", buffer: wav(0.4) },
+      { name: "Two.wav", mimeType: "audio/wav", buffer: wav(0.5) },
+    ]);
+    await page.locator("#playlist-gap").selectOption(String(seconds));
+    await page.evaluate(() => {
+      window.audioTimes = [];
+      const a = document.getElementById("playlist-audio");
+      for (const type of ["play", "ended"])
+        a.addEventListener(type, () =>
+          window.audioTimes.push({ type, time: performance.now() }),
+        );
+    });
+    await page.locator(".playlist-track-play").first().click();
+    await expect(page.locator("#playlist-playback-status")).toContainText(
+      "Próximo áudio em",
+    );
+    await expect(page.locator("#playlist-playback-status")).toContainText(
+      "Fim da playlist",
+      { timeout: 15000 },
+    );
+    const events = await page.evaluate(() => window.audioTimes);
+    expect(events[2].time - events[1].time).toBeGreaterThanOrEqual(
+      seconds * 1000 - 50,
+    );
+    await page.reload();
+    await expect(page.locator("#playlist-gap")).toHaveValue(String(seconds));
+    await page.getByRole("tab", { name: "Cards", exact: true }).click();
+    await expect(page.locator("#playlist-gap")).toHaveValue("2");
+  });

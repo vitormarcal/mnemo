@@ -24,6 +24,94 @@
     }
   }
 
+  function gapKey() {
+    return source === "library"
+      ? "mnemo.audio-library.gap"
+      : "mnemo.playlist.gap";
+  }
+  function readGap() {
+    try {
+      const value = Number(localStorage.getItem(gapKey()));
+      return [0, 2, 5, 10].includes(value) ? value : 0;
+    } catch {
+      return 0;
+    }
+  }
+  let gapSeconds = readGap(),
+    pendingNext = null,
+    queuedNext = null,
+    gapTimer = null,
+    gapTicker = null,
+    gapEpoch = 0;
+  $("playlist-gap").value = String(gapSeconds);
+  function cancelGap() {
+    const target = pendingNext;
+    gapEpoch++;
+    clearTimeout(gapTimer);
+    clearInterval(gapTicker);
+    gapTimer = null;
+    gapTicker = null;
+    pendingNext = null;
+    queuedNext = null;
+    if (target) notice("playlist-playback-status", "");
+    return target;
+  }
+  function pausePlayback() {
+    if (pendingNext) {
+      const target = cancelGap();
+      queuedNext = target;
+      notice(
+        "playlist-playback-status",
+        "Reprodução pausada. Reproduza para continuar com o próximo áudio.",
+      );
+      updatePlayer();
+    } else audio.pause();
+  }
+  async function automaticNext(track, autoplay = true) {
+    if (!autoplay || gapSeconds === 0) {
+      await choose(track, autoplay);
+      return;
+    }
+    cancelGap();
+    pendingNext = track;
+    const epoch = gapEpoch,
+      deadline = performance.now() + gapSeconds * 1000;
+    let lastSecond = null;
+    const countdown = () => {
+      const seconds = Math.max(
+        1,
+        Math.ceil((deadline - performance.now()) / 1000),
+      );
+      if (seconds !== lastSecond) {
+        lastSecond = seconds;
+        notice(
+          "playlist-playback-status",
+          `Próximo áudio em ${seconds} s. Seu tempo para repetir em voz alta.`,
+        );
+      }
+    };
+    countdown();
+    updatePlayer();
+    gapTicker = setInterval(countdown, 200);
+    gapTimer = setTimeout(() => {
+      if (epoch !== gapEpoch || !pendingNext) return;
+      const next = pendingNext;
+      cancelGap();
+      if (
+        !tracks
+          .slice(0, visibleCount)
+          .some((t) => t.note_id === next.note_id && t.version === next.version)
+      ) {
+        updatePlayer();
+        notice(
+          "playlist-playback-status",
+          "A próxima faixa não está mais carregada. Escolha outro áudio para continuar.",
+        );
+        return;
+      }
+      choose(next, true);
+    }, gapSeconds * 1000);
+  }
   const iconPaths = {
     play: '<path d="m9 5 11 7-11 7z" fill="currentColor" stroke="none"/>',
     pause:
@@ -572,6 +660,7 @@
     return sum;
   }
   function release() {
+    cancelGap();
     playGeneration++;
     downloadController?.abort();
     downloadController = null;
@@ -616,7 +705,7 @@
   });
   function updatePlayer() {
     updateTranscript();
-    const playing = !audio.paused && !audio.ended;
+    const playing = Boolean(pendingNext) || (!audio.paused && !audio.ended);
     $("playlist-play").replaceChildren(
       icon(playing ? "pause" : "play"),
       shortcutHint("Espaço"),
@@ -980,6 +1069,28 @@
     }
   }
   async function toggle() {
+    if (pendingNext) {
+      pausePlayback();
+      return;
+    }
+    if (queuedNext) {
+      const next = queuedNext;
+      cancelGap();
+      if (
+        tracks
+          .slice(0, visibleCount)
+          .some((t) => t.note_id === next.note_id && t.version === next.version)
+      )
+        await choose(next, true);
+      else {
+        notice(
+          "playlist-playback-status",
+          "Escolha um áudio carregado para continuar.",
+        );
+        updatePlayer();
+      }
+      return;
+    }
     if (!selected) selected = tracks[0];
     if (!selected) return;
     if (!audio.src) {
@@ -998,7 +1109,9 @@
       }
     }
   }
-  async function advance(direction, autoplay = true) {
+  async function advance(direction, autoplay = true, automatic = false) {
+    if (!automatic) cancelGap();
+    const playNext = automatic ? automaticNext : choose;
     const allowed = tracks.slice(0, visibleCount);
     if (!allowed.length) return;
     let index = allowed.findIndex((t) => t.note_id === selected?.note_id);
@@ -1013,7 +1126,7 @@
         );
       }
       if (alternatives.length) {
-        await choose(
+        await playNext(
           alternatives[Math.floor(Math.random() * alternatives.length)],
           autoplay,
         );
@@ -1022,11 +1135,11 @@
     } else {
       index += direction;
       if (index >= 0 && index < allowed.length) {
-        await choose(allowed[index], autoplay);
+        await playNext(allowed[index], autoplay);
         return;
       }
       if ($("playlist-repeat").value === "all") {
-        await choose(
+        await playNext(
           allowed[(index + allowed.length) % allowed.length],
           autoplay,
         );
@@ -1059,6 +1172,8 @@
     controller?.abort();
     controller = new AbortController();
     context = fresh;
+    gapSeconds = readGap();
+    $("playlist-gap").value = String(gapSeconds);
     updateSourceUI();
     generation++;
     loading = false;
@@ -1093,8 +1208,8 @@
       Number.isFinite(audio.duration) && covered() >= audio.duration * 0.9,
     );
     const track = selected;
-    if ($("playlist-repeat").value === "one") await choose(track, true);
-    else await advance(1);
+    if ($("playlist-repeat").value === "one") await automaticNext(track, true);
+    else await advance(1, true, true);
   });
   audio.addEventListener("error", () => {
     if (audio.getAttribute("src"))
@@ -1164,6 +1279,15 @@
     if (shuffle && selected && audio.getAttribute("src"))
       shufflePlayed.add(selected.note_id);
   });
+  $("playlist-gap").addEventListener("change", () => {
+    const value = Number($("playlist-gap").value);
+    if (![0, 2, 5, 10].includes(value)) return;
+    gapSeconds = value;
+    try {
+      localStorage.setItem(gapKey(), String(value));
+    } catch {}
+    if (pendingNext) automaticNext(pendingNext, true);
+  });
   $("playlist-goal").addEventListener("input", (event) =>
     event.target.setCustomValidity(""),
   );
@@ -1221,7 +1345,9 @@
   window.addEventListener("mnemo:playlist-context", reset);
   window.addEventListener("online", sync);
   window.addEventListener("pagehide", () => {
+    cancelGap();
     audio.pause();
+    updatePlayer();
     record();
     savePending();
   });
@@ -1506,9 +1632,9 @@
   if ("mediaSession" in navigator) {
     for (const [action, handler] of Object.entries({
       play: () => {
-        if (audio.paused) toggle();
+        if (!pendingNext && audio.paused) toggle();
       },
-      pause: () => audio.pause(),
+      pause: pausePlayback,
       previoustrack: () => advance(-1),
       nexttrack: () => advance(1),
     })) {

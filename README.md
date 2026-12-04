@@ -228,6 +228,12 @@ Na playlist, `Espaço` reproduz/pausa; `←` e `→` voltam/avançam cinco segun
 `Shift` + `←`/`→` muda para a faixa anterior/próxima, entre as faixas carregadas.
 Os atalhos aparecem nos controles, sem legenda adicional, e não interferem em
 campos de edição, sliders, diálogos ou na reordenação das faixas.
+**Pausa entre áudios** oferece sem pausa, 2, 5 ou 10 segundos, com uma preferência
+local independente em cada aba. Ao terminar uma faixa, uma contagem regressiva
+dá tempo para repetir em voz alta antes da próxima faixa ou repetição. Esse tempo
+não conta como escuta. Pausar interrompe a espera; reproduzir novamente continua
+com a próxima faixa. Trocar de aba/perfil ou escolher manualmente outra faixa
+cancela a espera. O intervalo não carrega mais faixas nem altera o limite da fila.
 A lista permite arrastar as faixas pela alça, com mouse ou toque, e removê-las
 apenas da playlist. No teclado, selecione a alça, pressione Espaço, use as setas
 e confirme com Espaço; Escape cancela. A ordem é salva sem interromper o áudio; **Restaurar

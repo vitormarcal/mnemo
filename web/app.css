@@ -2630,3 +2630,21 @@ body:not(.library-page) .stat {
   min-height: 150px;
   line-height: 1.6;
 }
+
+.playlist-list-heading > div {
+  flex-wrap: wrap;
+}
+.playlist-gap-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.playlist-gap-control label {
+  white-space: nowrap;
+}
+#playlist-gap {
+  width: 105px;
+  min-height: 32px;
+  border-radius: 8px;
+  padding: 5px 8px;
+}
