@@ -124,15 +124,27 @@ class Playlist:
         tracks.sort(key=lambda item: order.get(item["note_id"], len(order)))
         return tracks, settings
 
-    def page(self, deck_id=None, offset=0, limit=50):
+    def page(self, deck_id=None, offset=0, limit=50, goal=None, exclude_note_ids=None):
         if type(offset) is not int or offset < 0 or not 1 <= limit <= 100:
             raise Error(422, "validation_error", "Invalid playlist page")
+        if goal is not None and (type(goal) is not int or not 1 <= goal <= 2**53 - 1):
+            raise Error(422, "validation_error", "Invalid listening goal")
+        if exclude_note_ids is not None and (
+            not isinstance(exclude_note_ids, list)
+            or not all(isinstance(nid, str) for nid in exclude_note_ids)
+        ):
+            raise Error(422, "validation_error", "Invalid playlist continuation")
         tracks, settings = self.tracks(deck_id)
         excluded = set(settings["excluded"])
         visible = [t for t in tracks if t["note_id"] not in excluded]
+        if goal is not None:
+            # Classify the entire playlist before taking a page, not just its first rows.
+            visible.sort(key=lambda track: track["plays"] >= goal)
+        loaded = set(exclude_note_ids or [])
+        remaining = [t for t in visible if t["note_id"] not in loaded]
         return {
-            "items": visible[offset : offset + limit],
-            "next_offset": offset + limit if offset + limit < len(visible) else None,
+            "items": remaining[offset : offset + limit],
+            "next_offset": offset + limit if offset + limit < len(remaining) else None,
             "total": len(visible),
             "excluded": len(tracks) - len(visible),
             "duration": sum(t["duration"] or 0 for t in visible),

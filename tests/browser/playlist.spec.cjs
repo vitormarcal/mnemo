@@ -210,7 +210,10 @@ test("lost listening response retries the same event without duplicating progres
 }) => {
   const { base } = await setup(page, 0.8);
   let lost = false;
+  const completionEvents = new Set();
   await page.route("**/playlist/*/progress", async (route) => {
+    const event = route.request().postDataJSON();
+    if (event.completed) completionEvents.add(event.event_id);
     if (!lost) {
       lost = true;
       await route.fetch();
@@ -242,7 +245,8 @@ test("lost listening response retries the same event without duplicating progres
       headers: { "X-Mnemo-Client": "web" },
     })
   ).json();
-  expect(data.items[0].plays).toBe(1);
+  expect(completionEvents.size).toBeGreaterThan(0);
+  expect(data.items[0].plays).toBe(completionEvents.size);
   await page.screenshot({ path: "/tmp/mnemo-playlist.png", fullPage: true });
 });
 
@@ -637,4 +641,70 @@ test("custom listening goals above twenty persist and invalid values do not chan
   await expect(
     page.locator("#playlist-completed-tracks .playlist-track"),
   ).toHaveCount(2);
+});
+
+test("completed first pages do not hide unfinished tracks on refresh or goal changes", async ({
+  page,
+}) => {
+  const { base, headers } = await setup(page, 0.4);
+  for (let index = 0; index < 23; index++) {
+    const response = await page.request.post(`${base}/phrases/upload`, {
+      headers,
+      multipart: {
+        question: `Priority audio ${index}`,
+        answer: "Tradução",
+        audio: { name: "test.wav", mimeType: "audio/wav", buffer: wav(0.4) },
+      },
+    });
+    expect(response.ok()).toBeTruthy();
+  }
+  const all = (
+    await (
+      await page.request.get(`${base}/playlist?limit=100`, { headers })
+    ).json()
+  ).items;
+  for (const track of all.slice(0, 20)) {
+    const response = await page.request.post(
+      `${base}/playlist/${track.note_id}/progress`,
+      {
+        headers,
+        data: {
+          version: track.version,
+          event_id: randomUUID(),
+          position: 0,
+          listened: 0,
+          completed: true,
+        },
+      },
+    );
+    expect(response.ok()).toBeTruthy();
+  }
+  await page.reload();
+  await expect(page.locator(".playlist-track")).toHaveCount(10);
+  const goal = page.locator("#playlist-goal");
+  await goal.fill("1");
+  await goal.press("Tab");
+  await expect(page.locator("#playlist-tracks .playlist-track")).toHaveCount(5);
+  await page.reload();
+  await expect(page.locator("#playlist-tracks .playlist-track")).toHaveCount(5);
+  await expect(
+    page.locator("#playlist-tracks .playlist-track-info strong"),
+  ).toHaveText(all.slice(20).map((t) => t.question));
+  await expect(page.locator("#playlist-pending-empty")).toBeHidden();
+  await page.locator("#playlist-more").click();
+  await expect(page.locator(".playlist-track")).toHaveCount(20);
+  await expect(page.locator("#playlist-tracks .playlist-track")).toHaveCount(5);
+  await page.locator("#playlist-more").click();
+  await expect(page.locator(".playlist-track")).toHaveCount(25);
+  const ids = await page
+    .locator(".playlist-track")
+    .evaluateAll((rows) => rows.map((r) => r.dataset.noteId));
+  expect(new Set(ids).size).toBe(25);
+  await goal.fill("2");
+  await goal.press("Tab");
+  await expect(page.locator(".playlist-track")).toHaveCount(10);
+  await expect(page.locator("#playlist-completed")).toBeHidden();
+  await expect(
+    page.locator("#playlist-tracks .playlist-track-info strong"),
+  ).toHaveText(all.slice(0, 10).map((t) => t.question));
 });

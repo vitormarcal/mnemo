@@ -360,6 +360,7 @@ pub struct StatisticsCalendar {
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct PlaylistQuery {
+    pub goal: Option<u64>,
     pub deck_id: Option<String>,
     pub offset: Option<u32>,
     pub limit: Option<u32>,
@@ -409,4 +410,14 @@ pub struct ListeningProgress {
     #[serde(default)]
     pub completed: bool,
     pub duration: Option<f64>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlaylistPageRequest {
+    pub deck_id: Option<String>,
+    pub goal: u64,
+    pub limit: Option<u32>,
+    #[serde(default)]
+    pub exclude_note_ids: Vec<String>,
 }

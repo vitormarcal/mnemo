@@ -622,7 +622,8 @@
   async function page(append = false) {
     if (!context || loading) return;
     const token = generation,
-      scope = { ...context };
+      scope = { ...context },
+      requestedGoal = goal;
     loading = true;
     $("playlist-loading").hidden = false;
     $("playlist-more").disabled = true;
@@ -630,17 +631,36 @@
     notice("playlist-error", "");
     const query = new URLSearchParams({
       limit: "10",
-      offset: String(append ? nextOffset || 0 : 0),
+      offset: "0",
+      goal: String(requestedGoal),
     });
     if (scope.deckId) query.set("deck_id", scope.deckId);
     try {
-      const data = await request(api(scope, `?${query}`), {
+      const data = await request(api(scope, append ? "/query" : `?${query}`), {
         global: true,
         signal: controller.signal,
         timeout: 30000,
+        ...(append
+          ? {
+              method: "POST",
+              body: {
+                deck_id: scope.deckId || null,
+                goal: requestedGoal,
+                limit: 10,
+                exclude_note_ids: tracks.map((t) => t.note_id),
+              },
+            }
+          : {}),
       });
-      if (token !== generation) return;
-      tracks = append ? [...tracks, ...data.items] : data.items;
+      if (token !== generation || requestedGoal !== goal) return;
+      tracks = append
+        ? [
+            ...tracks,
+            ...data.items.filter(
+              (item) => !tracks.some((old) => old.note_id === item.note_id),
+            ),
+          ]
+        : data.items;
       nextOffset = data.next_offset;
       total = data.total;
       listened =
@@ -673,6 +693,16 @@
         ? `${data.unknown_duration} sem duração identificada`
         : "";
       $("playlist-restore").hidden = !data.excluded;
+      const refreshedSelection =
+        selected &&
+        tracks.find(
+          (t) =>
+            t.note_id === selected.note_id && t.version === selected.version,
+        );
+      if (refreshedSelection && refreshedSelection !== selected) {
+        refreshedSelection.listened += unsaved;
+        selected = refreshedSelection;
+      }
       metrics();
       render();
       if (!selected) {
@@ -693,6 +723,7 @@
         $("playlist-more").disabled = false;
         $("playlist-more-label").textContent =
           `Carregar mais ${Math.min(10, Math.max(0, total - Math.min(visibleCount, tracks.length)))}`;
+        if (requestedGoal !== goal) page();
       }
     }
   }
@@ -727,9 +758,9 @@
       const count = tracks.length;
       await page();
       while (tracks.length < count && nextOffset !== null) {
-        const before = nextOffset;
+        const before = tracks.length;
         await page(true);
-        if (before === nextOffset) break;
+        if (before === tracks.length) break;
       }
     } catch (error) {
       if (token === generation) notice("playlist-error", error.message);
@@ -922,7 +953,7 @@
   $("playlist-goal").addEventListener("input", (event) =>
     event.target.setCustomValidity(""),
   );
-  $("playlist-goal").addEventListener("change", (event) => {
+  $("playlist-goal").addEventListener("change", async (event) => {
     const nextGoal = Number(event.target.value);
     if (
       !Number.isSafeInteger(nextGoal) ||
@@ -943,19 +974,24 @@
     try {
       localStorage.setItem("mnemo.playlist.goal", goal);
     } catch {}
+    record();
     render();
+    visibleCount = 10;
+    await sync();
+    page();
   });
   $("playlist-more").addEventListener("click", async () => {
     if (loading) return;
     const token = generation,
-      target = visibleCount + 10;
+      target = visibleCount + 10,
+      paginationGoal = goal;
     while (tracks.length < target && nextOffset !== null) {
-      const before = nextOffset;
+      const before = tracks.length;
       await page(true);
-      if (token !== generation) return;
-      if (before === nextOffset) break;
+      if (token !== generation || paginationGoal !== goal) return;
+      if (before === tracks.length) break;
     }
-    if (token === generation) {
+    if (token === generation && paginationGoal === goal) {
       visibleCount = Math.min(target, Math.max(visibleCount, tracks.length));
       notice("playlist-playback-status", "");
       render();

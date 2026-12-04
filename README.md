@@ -183,6 +183,11 @@ formato não fornece duração reconhecível, a página informa quantas faixas a
 não têm esse dado e o completa após a reprodução no navegador. Trocar o arquivo
 de áudio reinicia o progresso daquela faixa, preservando as revisões do card.
 A lista mostra dez faixas por vez; **Carregar mais** exibe até dez adicionais.
+A prioridade de **Em andamento** é calculada sobre a playlist inteira antes de
+buscar cada página. As concluídas vêm depois, preservando a ordem manual dentro
+de cada grupo. A continuação exclui as faixas já carregadas, evitando pular ou
+repetir itens quando uma faixa atinge a meta durante a reprodução. Alterar a meta
+refaz a primeira página com a nova classificação, sem interromper o áudio.
 Os arquivos são baixados somente ao escolher uma faixa.
 A reprodução para no fim das faixas carregadas. Apenas **Carregar mais** inclui
 o próximo lote. O modo aleatório também fica restrito a essas faixas e toca cada
@@ -196,6 +201,11 @@ A API autenticada oferece:
 
 - `GET /v1/learners/{learner}/playlist?deck_id=...&offset=0&limit=50`:
   faixas, duração, tempo ouvido e próxima página (`limit` de 1 a 100).
+- `GET /v1/learners/{learner}/playlist?goal=10`: prioriza as faixas abaixo da meta
+  antes da paginação. Sem `goal`, mantém a ordem manual da API.
+- `POST /v1/learners/{learner}/playlist/query`: consulta a próxima página com
+  `goal`, `limit`, `deck_id` opcional e `exclude_note_ids` das faixas já carregadas;
+  a consulta não altera o progresso.
 - `PATCH /v1/learners/{learner}/playlist`: ações `move`, `up`, `down`, `remove` e
   `restore`, com `note_id` e `deck_id` quando aplicáveis. `move` recebe `before_note_id` ou
   `after_note_id` para indicar o destino.

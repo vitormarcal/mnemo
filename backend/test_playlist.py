@@ -174,6 +174,42 @@ class PlaylistTests(unittest.TestCase):
                     "playlist_edit", action="move", note_id=original[2], **destinations
                 )
 
+    def test_goal_priority_before_pagination_and_continuation_after_completions(self):
+        for index in range(25):
+            self.create(f"Track {index}")
+        original = self.call("playlist", limit=100)["items"]
+        loaded = []
+        for batch in (original[:10], original[10:20]):
+            page = self.call("playlist", goal=1, limit=10, exclude_note_ids=loaded)
+            self.assertEqual(
+                [t["note_id"] for t in page["items"]], [t["note_id"] for t in batch]
+            )
+            for track in page["items"]:
+                self.call(
+                    "playlist_progress",
+                    **{**self.event(track), "event_id": f"done-{track['note_id']}"},
+                )
+                loaded.append(track["note_id"])
+        last = self.call("playlist", goal=1, limit=10, exclude_note_ids=loaded)
+        self.assertEqual(
+            [t["note_id"] for t in last["items"]], [t["note_id"] for t in original[20:]]
+        )
+        self.assertIsNone(last["next_offset"])
+        self.assertEqual(last["total"], 25)
+        refreshed = self.call("playlist", goal=1, limit=10)
+        self.assertEqual(
+            [t["note_id"] for t in refreshed["items"][:5]],
+            [t["note_id"] for t in original[20:]],
+        )
+        higher_goal = self.call("playlist", goal=2, limit=10)
+        self.assertEqual(
+            [t["note_id"] for t in higher_goal["items"]],
+            [t["note_id"] for t in original[:10]],
+        )
+        for invalid in (0, -1, 1.5, True):
+            with self.assertRaises(Error):
+                self.call("playlist", goal=invalid)
+
     def test_validation_and_missing_media(self):
         self.create("One")
         track = self.call("playlist")["items"][0]

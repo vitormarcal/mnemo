@@ -526,6 +526,7 @@ async fn openapi_describes_all_existing_operations_and_their_client_contracts() 
         ("/v1/learners/{learner}/dashboard", "get"),
         ("/v1/learners/{learner}/statistics", "get"),
         ("/v1/learners/{learner}/playlist", "get"),
+        ("/v1/learners/{learner}/playlist/query", "post"),
         ("/v1/learners/{learner}/playlist", "patch"),
         ("/v1/learners/{learner}/playlist/{id}/progress", "post"),
         ("/v1/learners/{learner}/decks", "get"),
@@ -1315,6 +1316,26 @@ async fn playlist_http_contract_scopes_progress_and_retries_without_reviewing() 
     assert_eq!(page["total"], 1);
     assert!(page["duration"].as_f64().unwrap() > 0.0);
     let track = &page["items"][0];
+    let (status, remaining) = call(
+        &app.router,
+        "POST",
+        "/v1/learners/alice/playlist/query",
+        json!({"goal":1,"limit":10,"exclude_note_ids":[track["note_id"]]}),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{remaining}");
+    assert_eq!(remaining["items"], json!([]));
+    assert_eq!(remaining["total"], 1);
+    let (status, _) = call(
+        &app.router,
+        "GET",
+        "/v1/learners/alice/playlist?goal=0",
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let path = format!(
         "/v1/learners/alice/playlist/{}/progress",
         track["note_id"].as_str().unwrap()
