@@ -153,6 +153,7 @@ async function request(
         "O áudio mudou em outra sessão. Atualize a lista e tente novamente.",
       protected_deck: "O baralho Geral é permanente e não pode ser excluído.",
       duplicate_phrase: "Essa frase já está cadastrada neste perfil.",
+      duplicate_audio: "Este áudio já está na sua biblioteca.",
       note_changed:
         "A frase mudou em outra sessão. Feche e abra a edição novamente.",
       undo_unavailable:

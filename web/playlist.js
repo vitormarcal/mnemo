@@ -3,6 +3,25 @@
 (() => {
   if (!isPlaylistPage) return;
   const audio = $("playlist-audio");
+  let source = "cards";
+  try {
+    if (localStorage.getItem("mnemo.playlist.source") === "library")
+      source = "library";
+  } catch {}
+  function goalKey() {
+    return source === "library"
+      ? "mnemo.audio-library.goal"
+      : "mnemo.playlist.goal";
+  }
+  function readGoal() {
+    try {
+      const value = Number(localStorage.getItem(goalKey()));
+      return Number.isSafeInteger(value) && value > 0 ? value : 10;
+    } catch {
+      return 10;
+    }
+  }
+
   const iconPaths = {
     play: '<path d="m9 5 11 7-11 7z" fill="currentColor" stroke="none"/>',
     pause:
@@ -24,6 +43,7 @@
     clock: '<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
     list: '<path d="M3 5h13M3 10h10M3 15h7m8-7v11m0-8 3-1v8"/><ellipse cx="15" cy="19" rx="3" ry="2"/><ellipse cx="20" cy="18" rx="2" ry="2"/>',
     grip: '<circle cx="9" cy="5" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="19" r="1"/>',
+    more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
     close: '<path d="m6 6 12 12M6 18 18 6"/>',
   };
   function icon(name) {
@@ -125,7 +145,7 @@
       previous = rows[index - 1];
     $("playlist-tracks").setAttribute("aria-busy", "true");
     try {
-      await request(api(scope), {
+      await queueRequest(scope, "", {
         global: true,
         method: "PATCH",
         body: {
@@ -315,6 +335,7 @@
     lastWall = 0,
     unsaved = 0,
     coverage = [];
+  let downloadController;
   let playGeneration = 0,
     visibleCount = 10,
     editing = false;
@@ -335,8 +356,7 @@
         /* A damaged local entry must not block playback. */
       }
     }
-    goal = Number(localStorage.getItem("mnemo.playlist.goal")) || 10;
-    if (!Number.isSafeInteger(goal) || goal < 1) goal = 10;
+    goal = readGoal();
   } catch {
     pending = [];
   }
@@ -352,7 +372,55 @@
         ? `${Math.floor(seconds / 60)} min`
         : `${Math.floor(seconds / 3600)} h ${Math.floor((seconds % 3600) / 60)} min`;
   const api = (scope, path = "") =>
-    `/learners/${encodeURIComponent(scope.learner)}/playlist${path}`;
+    `/learners/${encodeURIComponent(scope.learner)}/${scope.source === "library" ? "audio-library" : "playlist"}${path}`;
+  function queueRequest(scope, path = "", options = {}) {
+    let body = options.body;
+    if (scope.source === "library" && body && !(body instanceof FormData)) {
+      body = { ...body };
+      delete body.deck_id;
+      for (const [oldKey, newKey] of [
+        ["note_id", "audio_id"],
+        ["before_note_id", "before_audio_id"],
+        ["after_note_id", "after_audio_id"],
+        ["exclude_note_ids", "exclude_audio_ids"],
+      ]) {
+        if (Object.hasOwn(body, oldKey)) {
+          body[newKey] = body[oldKey];
+          delete body[oldKey];
+        }
+      }
+    }
+    return request(api(scope, path), { ...options, body, global: true }).catch(
+      (error) => {
+        if (scope.source === "library" && error.status === 404)
+          throw new RequestError(
+            "Este áudio não está mais disponível neste perfil.",
+            404,
+            error.code,
+          );
+        if (scope.source === "library" && error.status === 413)
+          throw new RequestError(
+            "Cada áudio deve ter no máximo 100 MB.",
+            413,
+            error.code,
+          );
+        throw error;
+      },
+    );
+  }
+  function normalizePage(scope, data) {
+    if (scope.source !== "library") return data;
+    return {
+      ...data,
+      resume_note_id: data.resume_audio_id,
+      items: data.items.map((t) => ({
+        ...t,
+        note_id: t.id,
+        question: t.title,
+        answer: t.description,
+      })),
+    };
+  }
   const savePending = () => {
     try {
       for (const event of pending)
@@ -374,7 +442,7 @@
       while (pending.length) {
         const event = pending[0];
         try {
-          await request(api(event.scope, `/${event.note_id}/progress`), {
+          await queueRequest(event.scope, `/${event.note_id}/progress`, {
             method: "POST",
             global: true,
             body: event.body,
@@ -500,6 +568,9 @@
   }
   function release() {
     playGeneration++;
+    downloadController?.abort();
+    downloadController = null;
+    audio.onloadedmetadata = null;
     audio.pause();
     record();
     audio.removeAttribute("src");
@@ -543,7 +614,10 @@
     }
     $("playlist-title").textContent = selected?.question || "Escolha uma faixa";
     $("playlist-subtitle").textContent =
-      selected?.answer || "Os áudios dos seus cards aparecem abaixo.";
+      selected?.answer ||
+      (scopeIsLibrary()
+        ? "Sua biblioteca de áudios aparece abaixo."
+        : "Os áudios dos seus cards aparecem abaixo.");
     for (const row of document.querySelectorAll(
       "#playlist-page .playlist-track",
     )) {
@@ -599,17 +673,41 @@
       );
       info.append(progress);
       const controls = element("div", "playlist-track-actions");
-      const remove = element("button", "text-button");
-      remove.type = "button";
-      remove.disabled = editing;
-      remove.append(icon("close"));
-      remove.setAttribute(
-        "aria-label",
-        `Remover da playlist: ${track.question}`,
-      );
-      remove.title = "Remover da playlist";
-      remove.addEventListener("click", () => edit("remove", track));
-      controls.append(remove);
+      if (scopeIsLibrary()) {
+        const menu = element("details", "audio-library-menu");
+        const trigger = element("summary");
+        trigger.setAttribute("aria-label", `Opções: ${track.question}`);
+        trigger.title = "Opções do áudio";
+        trigger.append(icon("more"));
+        const actions = element("div", "audio-library-menu-actions");
+        for (const [label, handler] of [
+          ["Editar detalhes", () => openDetails(track)],
+          ["Remover da playlist", () => edit("remove", track)],
+          ["Excluir arquivo", () => openDelete(track)],
+        ]) {
+          const button = element("button", "text-button", label);
+          button.type = "button";
+          button.addEventListener("click", () => {
+            menu.open = false;
+            handler();
+          });
+          actions.append(button);
+        }
+        menu.append(trigger, actions);
+        controls.append(menu);
+      } else {
+        const remove = element("button", "text-button");
+        remove.type = "button";
+        remove.disabled = editing;
+        remove.append(icon("close"));
+        remove.setAttribute(
+          "aria-label",
+          `Remover da playlist: ${track.question}`,
+        );
+        remove.title = "Remover da playlist";
+        remove.addEventListener("click", () => edit("remove", track));
+        controls.append(remove);
+      }
       const length = element(
         "span",
         "playlist-track-duration",
@@ -657,7 +755,7 @@
     });
     if (scope.deckId) query.set("deck_id", scope.deckId);
     try {
-      const data = await request(api(scope, append ? "/query" : `?${query}`), {
+      const raw = await queueRequest(scope, append ? "/query" : `?${query}`, {
         global: true,
         signal: controller.signal,
         timeout: 30000,
@@ -674,6 +772,7 @@
           : {}),
       });
       if (token !== generation || requestedGoal !== goal) return;
+      const data = normalizePage(scope, raw);
       tracks = append
         ? [
             ...tracks,
@@ -691,6 +790,7 @@
           .filter(
             (e) =>
               e.scope.learner === scope.learner &&
+              (e.scope.source || "cards") === scope.source &&
               e.scope.deckId === scope.deckId,
           )
           .reduce((sum, e) => sum + e.body.listened, 0);
@@ -698,6 +798,7 @@
         for (const event of pending.filter(
           (e) =>
             e.scope.learner === scope.learner &&
+            (e.scope.source || "cards") === scope.source &&
             e.note_id === item.note_id &&
             e.body.version === item.version,
         )) {
@@ -762,7 +863,7 @@
     )
       await page(true);
     try {
-      await request(api(scope), {
+      await queueRequest(scope, "", {
         global: true,
         method: "PATCH",
         body: {
@@ -798,12 +899,23 @@
     updatePlayer();
     const token = playGeneration,
       scope = { ...context };
+    downloadController = new AbortController();
     $("playlist-title").textContent = `Carregando: ${track.question}`;
     notice("playlist-error", "");
     try {
       const blob = await request(
-        `/learners/${encodeURIComponent(scope.learner)}/notes/${track.note_id}/audio`,
-        { raw: true, global: true, signal: controller.signal, timeout: 30000 },
+        scope.source === "library"
+          ? api(scope, `/${track.note_id}/audio`)
+          : `/learners/${encodeURIComponent(scope.learner)}/notes/${track.note_id}/audio`,
+        {
+          raw: true,
+          global: true,
+          signal: AbortSignal.any([
+            controller.signal,
+            downloadController.signal,
+          ]),
+          timeout: scope.source === "library" ? 120000 : 30000,
+        },
       );
       if (token !== playGeneration) return;
       objectUrl = URL.createObjectURL(blob);
@@ -897,14 +1009,23 @@
     );
   }
   function reset() {
-    const fresh = { learner: state.learner, deckId: state.deckId };
-    if (context?.learner === fresh.learner && context?.deckId === fresh.deckId)
+    const fresh = {
+      learner: state.learner,
+      deckId: source === "cards" ? state.deckId : "",
+      source,
+    };
+    if (
+      context?.learner === fresh.learner &&
+      context?.deckId === fresh.deckId &&
+      context?.source === fresh.source
+    )
       return;
     activeDrag = null;
     release();
     controller?.abort();
     controller = new AbortController();
     context = fresh;
+    updateSourceUI();
     generation++;
     loading = false;
     tracks = [];
@@ -1031,7 +1152,7 @@
     $("playlist-goal-status").textContent =
       `Meta atualizada para ${goal} escutas. As faixas foram reorganizadas.`;
     try {
-      localStorage.setItem("mnemo.playlist.goal", goal);
+      localStorage.setItem(goalKey(), goal);
     } catch {}
     record();
     render();
@@ -1077,6 +1198,275 @@
     if (selected && unsaved > 0) record();
     sync();
   }, 10000);
+
+  function scopeIsLibrary() {
+    return context?.source === "library";
+  }
+  function updateSourceUI() {
+    const library = source === "library";
+    $("playlist-cards-tab").setAttribute("aria-selected", String(!library));
+    $("playlist-library-tab").setAttribute("aria-selected", String(library));
+    $("playlist-cards-tab").tabIndex = library ? -1 : 0;
+    $("playlist-library-tab").tabIndex = library ? 0 : -1;
+    $("playlist-content").setAttribute(
+      "aria-labelledby",
+      library ? "playlist-library-tab" : "playlist-cards-tab",
+    );
+    $("playlist-deck-filter").hidden = library;
+    $("audio-library-add").hidden = !library;
+    document.querySelector("#playlist-page .playlist-intro").textContent =
+      library
+        ? "Seus áudios, no seu ritmo."
+        : "Ouça as frases dos seus cards, no seu ritmo.";
+    $("playlist-empty").textContent = library
+      ? "Sua biblioteca está vazia. Adicione um áudio para começar a ouvir."
+      : "Nenhum áudio nesta playlist. Adicione áudio aos cards na página Frases ou selecione outro baralho.";
+    document.querySelector("#playlist-page .playlist-footnote").textContent =
+      library
+        ? "Os áudios desta biblioteca são independentes dos cards. Remover da playlist mantém o arquivo; para apagá-lo, use Excluir arquivo."
+        : "Remover uma faixa afeta apenas a playlist. A escuta não altera as revisões dos cards.";
+  }
+  function switchSource(next) {
+    if (source === next) return;
+    source = next;
+    try {
+      localStorage.setItem("mnemo.playlist.source", source);
+    } catch {}
+    goal = readGoal();
+    $("playlist-goal").value = goal;
+    reset();
+  }
+  for (const [id, next] of [
+    ["playlist-cards-tab", "cards"],
+    ["playlist-library-tab", "library"],
+  ]) {
+    $(id).addEventListener("click", () => switchSource(next));
+    $(id).addEventListener("keydown", (event) => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key))
+        return;
+      event.preventDefault();
+      const library =
+        event.key === "End" || (event.key !== "Home" && next === "cards");
+      $(library ? "playlist-library-tab" : "playlist-cards-tab").focus();
+      switchSource(library ? "library" : "cards");
+    });
+  }
+  document.addEventListener("click", (event) => {
+    for (const menu of document.querySelectorAll(".audio-library-menu[open]"))
+      if (!menu.contains(event.target)) menu.open = false;
+  });
+  let uploadEntries = [],
+    uploading = false,
+    detailTrack = null,
+    deleteTrack = null;
+  function fileTitle(file) {
+    return file.name.replace(/\.[^.]+$/, "").slice(0, 200);
+  }
+  function renderUploadFiles() {
+    $("audio-library-upload-files").replaceChildren(
+      ...uploadEntries.map((entry) => {
+        const li = element("li");
+        li.append(
+          element("strong", "", entry.file.name),
+          element(
+            "span",
+            entry.status === "error" ? "audio-library-upload-failed" : "",
+            entry.message ||
+              `${Math.max(1, Math.round(entry.file.size / 1024))} KB`,
+          ),
+        );
+        return li;
+      }),
+    );
+    $("audio-library-upload-title-field").hidden = uploadEntries.length !== 1;
+  }
+  $("audio-library-add").addEventListener("click", () => {
+    uploadEntries = [];
+    $("audio-library-upload-form").reset();
+    notice("audio-library-upload-error", "");
+    $("audio-library-upload-status").textContent = "";
+    $("audio-library-upload-save").textContent = "Adicionar";
+    renderUploadFiles();
+    $("audio-library-upload-dialog").showModal();
+  });
+  $("audio-library-files").addEventListener("change", (event) => {
+    uploadEntries = [...event.target.files].map((file) => ({
+      file,
+      status: "pending",
+      message: "",
+    }));
+    $("audio-library-upload-title").value =
+      uploadEntries.length === 1 ? fileTitle(uploadEntries[0].file) : "";
+    renderUploadFiles();
+  });
+  $("audio-library-upload-cancel").addEventListener("click", () => {
+    if (!uploading) $("audio-library-upload-dialog").close();
+  });
+  $("audio-library-upload-dialog").addEventListener("cancel", (event) => {
+    if (uploading) event.preventDefault();
+  });
+  $("audio-library-upload-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (uploading || !uploadEntries.length) return;
+    const scope = { ...context };
+    uploading = true;
+    for (const id of [
+      "audio-library-upload-save",
+      "audio-library-upload-cancel",
+      "audio-library-files",
+      "audio-library-upload-title",
+      "audio-library-upload-description",
+    ])
+      $(id).disabled = true;
+    notice("audio-library-upload-error", "");
+    try {
+      for (const [index, entry] of uploadEntries.entries()) {
+        if (entry.status === "done") continue;
+        entry.status = "uploading";
+        entry.message = "Enviando…";
+        renderUploadFiles();
+        $("audio-library-upload-status").textContent =
+          `Enviando ${index + 1} de ${uploadEntries.length}…`;
+        try {
+          if (entry.file.size > 100 * 1024 * 1024)
+            throw new Error("O arquivo deve ter no máximo 100 MB.");
+          const form = new FormData();
+          form.append("audio", entry.file);
+          form.append(
+            "title",
+            uploadEntries.length === 1
+              ? $("audio-library-upload-title").value || fileTitle(entry.file)
+              : fileTitle(entry.file),
+          );
+          form.append(
+            "description",
+            $("audio-library-upload-description").value,
+          );
+          await queueRequest(scope, "/upload", {
+            method: "POST",
+            body: form,
+            timeout: 180000,
+          });
+          entry.status = "done";
+          entry.message = "Adicionado";
+        } catch (error) {
+          entry.status = "error";
+          entry.message = error.message;
+        }
+        renderUploadFiles();
+      }
+      const failures = uploadEntries.filter(
+        (entry) => entry.status === "error",
+      ).length;
+      $("audio-library-upload-status").textContent = "";
+      if (!failures) {
+        $("audio-library-upload-dialog").close();
+        toast(
+          `${uploadEntries.length} ${uploadEntries.length === 1 ? "áudio adicionado" : "áudios adicionados"}.`,
+        );
+      } else {
+        notice(
+          "audio-library-upload-error",
+          `${failures} ${failures === 1 ? "arquivo não foi adicionado" : "arquivos não foram adicionados"}. Confira a lista e tente novamente.`,
+        );
+        $("audio-library-upload-save").textContent = "Tentar pendentes";
+      }
+      if (
+        context?.learner === scope.learner &&
+        context?.source === scope.source
+      ) {
+        visibleCount = 10;
+        await page();
+      }
+    } finally {
+      uploading = false;
+      for (const id of [
+        "audio-library-upload-save",
+        "audio-library-upload-cancel",
+        "audio-library-files",
+        "audio-library-upload-title",
+        "audio-library-upload-description",
+      ])
+        $(id).disabled = false;
+    }
+  });
+  function openDetails(track) {
+    detailTrack = { ...track, scope: { ...context } };
+    $("audio-library-title").value = track.question;
+    $("audio-library-description").value = track.answer;
+    notice("audio-library-details-error", "");
+    $("audio-library-details-dialog").showModal();
+  }
+  $("audio-library-details-cancel").addEventListener("click", () =>
+    $("audio-library-details-dialog").close(),
+  );
+  $("audio-library-details-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const track = detailTrack;
+    if (!track) return;
+    $("audio-library-details-save").disabled = true;
+    try {
+      await queueRequest(track.scope, `/${track.note_id}`, {
+        method: "PATCH",
+        body: {
+          title: $("audio-library-title").value,
+          description: $("audio-library-description").value,
+        },
+      });
+      $("audio-library-details-dialog").close();
+      if (
+        context?.learner === track.scope.learner &&
+        context?.source === track.scope.source
+      ) {
+        visibleCount = 10;
+        await page();
+      }
+    } catch (error) {
+      notice("audio-library-details-error", error.message);
+    } finally {
+      $("audio-library-details-save").disabled = false;
+    }
+  });
+  function openDelete(track) {
+    deleteTrack = { ...track, scope: { ...context } };
+    $("audio-library-delete-name").textContent = track.question;
+    notice("audio-library-delete-error", "");
+    $("audio-library-delete-dialog").showModal();
+  }
+  $("audio-library-delete-cancel").addEventListener("click", () =>
+    $("audio-library-delete-dialog").close(),
+  );
+  $("audio-library-delete-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const track = deleteTrack;
+    if (!track) return;
+    $("audio-library-delete-save").disabled = true;
+    try {
+      await queueRequest(track.scope, `/${track.note_id}`, {
+        method: "DELETE",
+        body: { confirm: true },
+      });
+      if (
+        selected?.note_id === track.note_id &&
+        context.source === track.scope.source
+      ) {
+        release();
+        selected = null;
+      }
+      $("audio-library-delete-dialog").close();
+      if (
+        context?.learner === track.scope.learner &&
+        context?.source === track.scope.source
+      ) {
+        visibleCount = 10;
+        await page();
+      }
+    } catch (error) {
+      notice("audio-library-delete-error", error.message);
+    } finally {
+      $("audio-library-delete-save").disabled = false;
+    }
+  });
   if ("mediaSession" in navigator) {
     for (const [action, handler] of Object.entries({
       play: () => {

@@ -176,189 +176,385 @@
         </div>
         <div id="playlist-deck-filter"></div>
       </div>
-      <div class="playlist-metrics">
-        <div>
-          <span>Total de áudios</span><strong id="playlist-total">—</strong>
-        </div>
-        <div>
-          <span>Duração total</span><strong id="playlist-duration">—</strong
-          ><small id="playlist-unknown"></small>
-        </div>
-        <div>
-          <span>Tempo ouvido</span><strong id="playlist-listened">—</strong>
-        </div>
-      </div>
-      <p id="playlist-error" class="notice error" role="alert" hidden></p>
-      <p id="playlist-save-error" class="notice error" role="status" hidden></p>
-      <section class="playlist-player" aria-label="Player de áudio">
-        <div class="playlist-now">
-          <strong id="playlist-title">Escolha uma faixa</strong
-          ><span id="playlist-subtitle"
-            >Os áudios dos seus cards aparecem abaixo.</span
-          >
-        </div>
-        <div class="playlist-controls">
+      <div class="playlist-source-bar">
+        <div
+          class="playlist-source-tabs"
+          role="tablist"
+          aria-label="Origem dos áudios"
+        >
           <button
-            id="playlist-shuffle"
+            id="playlist-cards-tab"
             type="button"
-            aria-label="Reprodução aleatória"
-            aria-pressed="false"
-            title="Aleatório"
+            role="tab"
+            aria-selected="true"
+            aria-controls="playlist-content"
           >
-            ⇄
+            Cards
           </button>
           <button
-            id="playlist-backward"
+            id="playlist-library-tab"
             type="button"
-            aria-label="Voltar 5 segundos"
+            role="tab"
+            aria-selected="false"
+            aria-controls="playlist-content"
+            tabindex="-1"
           >
-            −5s
-          </button>
-          <button
-            id="playlist-previous"
-            type="button"
-            aria-label="Faixa anterior"
-          >
-            ⏮
-          </button>
-          <button
-            id="playlist-play"
-            class="playlist-main-play"
-            type="button"
-            aria-label="Reproduzir"
-            disabled
-          >
-            ▶
-          </button>
-          <button id="playlist-next" type="button" aria-label="Próxima faixa">
-            ⏭
-          </button>
-          <button
-            id="playlist-forward"
-            type="button"
-            aria-label="Avançar 5 segundos"
-          >
-            +5s
-          </button>
-          <label class="playlist-repeat-label"
-            >Repetir<select id="playlist-repeat" aria-label="Repetição">
-              <option value="off">Desligado</option>
-              <option value="all">Playlist</option>
-              <option value="one">Faixa</option>
-            </select></label
-          >
-        </div>
-        <div class="playlist-timeline">
-          <span id="playlist-current-time">0:00</span
-          ><input
-            id="playlist-seek"
-            type="range"
-            min="0"
-            max="100"
-            value="0"
-            step="0.1"
-            aria-label="Posição do áudio"
-            disabled
-          /><span id="playlist-end-time">0:00</span>
-        </div>
-        <div class="playlist-volume">
-          <label for="playlist-volume">Volume</label
-          ><input
-            id="playlist-volume"
-            type="range"
-            min="0"
-            max="1"
-            value="1"
-            step="0.05"
-          />
-        </div>
-        <audio id="playlist-audio" preload="metadata"></audio>
-      </section>
-      <p
-        id="playlist-playback-status"
-        class="playlist-playback-status"
-        role="status"
-        hidden
-      ></p>
-      <div class="playlist-list-heading">
-        <h2>Suas faixas <span id="playlist-loaded"></span></h2>
-        <div>
-          <label for="playlist-goal">Meta de escutas</label
-          ><input
-            id="playlist-goal"
-            type="number"
-            min="1"
-            max="9007199254740991"
-            step="1"
-            value="10"
-            inputmode="numeric"
-            required
-          />
-          <button
-            id="playlist-restore"
-            class="text-button"
-            type="button"
-            hidden
-          >
-            Restaurar removidas</button
-          ><button id="playlist-reload" class="text-button" type="button">
-            Atualizar
+            Biblioteca de áudios
           </button>
         </div>
-      </div>
-      <p id="playlist-loading" role="status">Carregando áudios…</p>
-      <p id="playlist-empty" class="playlist-empty" hidden>
-        Nenhum áudio nesta playlist. Adicione áudio aos cards na página Frases
-        ou selecione outro baralho.
-      </p>
-      <h3 class="playlist-group-heading">
-        Em andamento <span id="playlist-pending-count">0</span>
-      </h3>
-      <p id="playlist-pending-empty" class="playlist-group-empty" hidden></p>
-      <p id="playlist-goal-status" class="playlist-sr-only" role="status"></p>
-      <ol
-        id="playlist-tracks"
-        class="playlist-tracks"
-        aria-label="Faixas em andamento"
-      ></ol>
-      <section
-        id="playlist-completed"
-        class="playlist-completed"
-        aria-labelledby="playlist-completed-heading"
-        hidden
-      >
-        <h3 id="playlist-completed-heading" class="playlist-group-heading">
-          Meta concluída <span id="playlist-completed-count">0</span>
-        </h3>
-        <p class="playlist-group-empty">
-          Estas faixas já atingiram a meta. Aumente a meta para continuar
-          avançando.
-        </p>
-        <ol
-          id="playlist-completed-tracks"
-          class="playlist-tracks"
-          aria-label="Faixas com meta concluída"
-        ></ol>
-      </section>
-      <div id="playlist-pagination" class="playlist-pagination" hidden>
-        <p id="playlist-page-count" role="status"></p>
         <button
-          id="playlist-more"
-          class="playlist-load-more"
+          id="audio-library-add"
+          class="audio-library-add"
           type="button"
           hidden
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="m6 9 6 6 6-6" />
-          </svg>
-          <span id="playlist-more-label">Carregar mais 10</span>
+            <path d="M12 5v14M5 12h14" /></svg
+          >Adicionar áudios
         </button>
       </div>
-      <p class="playlist-footnote">
-        Remover uma faixa afeta apenas a playlist. A escuta não altera as
-        revisões dos cards.
-      </p>
+      <section
+        id="playlist-content"
+        role="tabpanel"
+        aria-labelledby="playlist-cards-tab"
+      >
+        <div class="playlist-metrics">
+          <div>
+            <span>Total de áudios</span><strong id="playlist-total">—</strong>
+          </div>
+          <div>
+            <span>Duração total</span><strong id="playlist-duration">—</strong
+            ><small id="playlist-unknown"></small>
+          </div>
+          <div>
+            <span>Tempo ouvido</span><strong id="playlist-listened">—</strong>
+          </div>
+        </div>
+        <p id="playlist-error" class="notice error" role="alert" hidden></p>
+        <p
+          id="playlist-save-error"
+          class="notice error"
+          role="status"
+          hidden
+        ></p>
+        <section class="playlist-player" aria-label="Player de áudio">
+          <div class="playlist-now">
+            <strong id="playlist-title">Escolha uma faixa</strong
+            ><span id="playlist-subtitle"
+              >Os áudios dos seus cards aparecem abaixo.</span
+            >
+          </div>
+          <div class="playlist-controls">
+            <button
+              id="playlist-shuffle"
+              type="button"
+              aria-label="Reprodução aleatória"
+              aria-pressed="false"
+              title="Aleatório"
+            >
+              ⇄
+            </button>
+            <button
+              id="playlist-backward"
+              type="button"
+              aria-label="Voltar 5 segundos"
+            >
+              −5s
+            </button>
+            <button
+              id="playlist-previous"
+              type="button"
+              aria-label="Faixa anterior"
+            >
+              ⏮
+            </button>
+            <button
+              id="playlist-play"
+              class="playlist-main-play"
+              type="button"
+              aria-label="Reproduzir"
+              disabled
+            >
+              ▶
+            </button>
+            <button id="playlist-next" type="button" aria-label="Próxima faixa">
+              ⏭
+            </button>
+            <button
+              id="playlist-forward"
+              type="button"
+              aria-label="Avançar 5 segundos"
+            >
+              +5s
+            </button>
+            <label class="playlist-repeat-label"
+              >Repetir<select id="playlist-repeat" aria-label="Repetição">
+                <option value="off">Desligado</option>
+                <option value="all">Playlist</option>
+                <option value="one">Faixa</option>
+              </select></label
+            >
+          </div>
+          <div class="playlist-timeline">
+            <span id="playlist-current-time">0:00</span
+            ><input
+              id="playlist-seek"
+              type="range"
+              min="0"
+              max="100"
+              value="0"
+              step="0.1"
+              aria-label="Posição do áudio"
+              disabled
+            /><span id="playlist-end-time">0:00</span>
+          </div>
+          <div class="playlist-volume">
+            <label for="playlist-volume">Volume</label
+            ><input
+              id="playlist-volume"
+              type="range"
+              min="0"
+              max="1"
+              value="1"
+              step="0.05"
+            />
+          </div>
+          <audio id="playlist-audio" preload="metadata"></audio>
+        </section>
+        <p
+          id="playlist-playback-status"
+          class="playlist-playback-status"
+          role="status"
+          hidden
+        ></p>
+        <div class="playlist-list-heading">
+          <h2>Suas faixas <span id="playlist-loaded"></span></h2>
+          <div>
+            <label for="playlist-goal">Meta de escutas</label
+            ><input
+              id="playlist-goal"
+              type="number"
+              min="1"
+              max="9007199254740991"
+              step="1"
+              value="10"
+              inputmode="numeric"
+              required
+            />
+            <button
+              id="playlist-restore"
+              class="text-button"
+              type="button"
+              hidden
+            >
+              Restaurar removidas</button
+            ><button id="playlist-reload" class="text-button" type="button">
+              Atualizar
+            </button>
+          </div>
+        </div>
+        <p id="playlist-loading" role="status">Carregando áudios…</p>
+        <p id="playlist-empty" class="playlist-empty" hidden>
+          Nenhum áudio nesta playlist. Adicione áudio aos cards na página Frases
+          ou selecione outro baralho.
+        </p>
+        <h3 class="playlist-group-heading">
+          Em andamento <span id="playlist-pending-count">0</span>
+        </h3>
+        <p id="playlist-pending-empty" class="playlist-group-empty" hidden></p>
+        <p id="playlist-goal-status" class="playlist-sr-only" role="status"></p>
+        <ol
+          id="playlist-tracks"
+          class="playlist-tracks"
+          aria-label="Faixas em andamento"
+        ></ol>
+        <section
+          id="playlist-completed"
+          class="playlist-completed"
+          aria-labelledby="playlist-completed-heading"
+          hidden
+        >
+          <h3 id="playlist-completed-heading" class="playlist-group-heading">
+            Meta concluída <span id="playlist-completed-count">0</span>
+          </h3>
+          <p class="playlist-group-empty">
+            Estas faixas já atingiram a meta. Aumente a meta para continuar
+            avançando.
+          </p>
+          <ol
+            id="playlist-completed-tracks"
+            class="playlist-tracks"
+            aria-label="Faixas com meta concluída"
+          ></ol>
+        </section>
+        <div id="playlist-pagination" class="playlist-pagination" hidden>
+          <p id="playlist-page-count" role="status"></p>
+          <button
+            id="playlist-more"
+            class="playlist-load-more"
+            type="button"
+            hidden
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+            <span id="playlist-more-label">Carregar mais 10</span>
+          </button>
+        </div>
+        <p class="playlist-footnote">
+          Remover uma faixa afeta apenas a playlist. A escuta não altera as
+          revisões dos cards.
+        </p>
+      </section>
     </main>
+
+    <dialog
+      id="audio-library-upload-dialog"
+      aria-labelledby="audio-library-upload-heading"
+    >
+      <form id="audio-library-upload-form">
+        <div class="dialog-heading">
+          <h2 id="audio-library-upload-heading">Adicionar áudios</h2>
+        </div>
+        <p class="dialog-description">
+          Envie histórias, aulas ou outros áudios para ouvir na sua biblioteca.
+        </p>
+        <label class="audio-library-file-picker" for="audio-library-files"
+          ><svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5" /></svg
+          ><strong>Escolher arquivos</strong
+          ><span
+            >MP3, WAV, OGG, FLAC, WebM ou M4A · até 100 MB por arquivo</span
+          ></label
+        >
+        <input
+          id="audio-library-files"
+          type="file"
+          accept="audio/*,.m4a,.flac,.webm"
+          multiple
+          required
+        />
+        <ul
+          id="audio-library-upload-files"
+          class="audio-library-upload-files"
+          aria-live="polite"
+        ></ul>
+        <div id="audio-library-upload-title-field">
+          <label for="audio-library-upload-title">Título</label
+          ><input
+            id="audio-library-upload-title"
+            maxlength="200"
+            placeholder="Nome do áudio"
+          />
+        </div>
+        <label for="audio-library-upload-description"
+          >Descrição <span class="optional">opcional</span></label
+        >
+        <input
+          id="audio-library-upload-description"
+          maxlength="1000"
+          placeholder="Ex.: História curta · Inglês"
+        />
+        <p
+          id="audio-library-upload-error"
+          class="notice error"
+          role="alert"
+          hidden
+        ></p>
+        <p
+          id="audio-library-upload-status"
+          role="status"
+          class="dialog-description"
+        ></p>
+        <div class="dialog-actions">
+          <button
+            id="audio-library-upload-cancel"
+            type="button"
+            class="text-button"
+          >
+            Cancelar</button
+          ><button
+            id="audio-library-upload-save"
+            type="submit"
+            class="button primary"
+          >
+            Adicionar
+          </button>
+        </div>
+      </form>
+    </dialog>
+    <dialog
+      id="audio-library-details-dialog"
+      aria-labelledby="audio-library-details-heading"
+    >
+      <form id="audio-library-details-form">
+        <div class="dialog-heading">
+          <h2 id="audio-library-details-heading">Detalhes do áudio</h2>
+        </div>
+        <label for="audio-library-title">Título</label
+        ><input id="audio-library-title" maxlength="200" required />
+        <label for="audio-library-description"
+          >Descrição <span class="optional">opcional</span></label
+        ><input id="audio-library-description" maxlength="1000" />
+        <p
+          id="audio-library-details-error"
+          class="notice error"
+          role="alert"
+          hidden
+        ></p>
+        <div class="dialog-actions">
+          <button
+            id="audio-library-details-cancel"
+            type="button"
+            class="text-button"
+          >
+            Cancelar</button
+          ><button
+            id="audio-library-details-save"
+            type="submit"
+            class="button primary"
+          >
+            Salvar
+          </button>
+        </div>
+      </form>
+    </dialog>
+    <dialog
+      id="audio-library-delete-dialog"
+      aria-labelledby="audio-library-delete-heading"
+    >
+      <form id="audio-library-delete-form">
+        <div class="dialog-heading">
+          <h2 id="audio-library-delete-heading">Excluir áudio?</h2>
+        </div>
+        <p id="audio-library-delete-name" class="dialog-description"></p>
+        <p class="dialog-description">
+          O arquivo e seu progresso de escuta serão excluídos. Essa ação não
+          afeta os cards.
+        </p>
+        <p
+          id="audio-library-delete-error"
+          class="notice error"
+          role="alert"
+          hidden
+        ></p>
+        <div class="dialog-actions">
+          <button
+            id="audio-library-delete-cancel"
+            type="button"
+            class="text-button"
+          >
+            Cancelar</button
+          ><button
+            id="audio-library-delete-save"
+            type="submit"
+            class="button primary audio-library-danger"
+          >
+            Excluir áudio
+          </button>
+        </div>
+      </form>
+    </dialog>
 
     <main id="study" class="study" hidden>
       <div class="study-top">

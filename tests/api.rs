@@ -527,6 +527,14 @@ async fn openapi_describes_all_existing_operations_and_their_client_contracts() 
         ("/v1/learners/{learner}/statistics", "get"),
         ("/v1/learners/{learner}/playlist", "get"),
         ("/v1/learners/{learner}/playlist/query", "post"),
+        ("/v1/learners/{learner}/audio-library", "get"),
+        ("/v1/learners/{learner}/audio-library", "patch"),
+        ("/v1/learners/{learner}/audio-library/query", "post"),
+        ("/v1/learners/{learner}/audio-library/upload", "post"),
+        ("/v1/learners/{learner}/audio-library/{id}", "patch"),
+        ("/v1/learners/{learner}/audio-library/{id}", "delete"),
+        ("/v1/learners/{learner}/audio-library/{id}/audio", "get"),
+        ("/v1/learners/{learner}/audio-library/{id}/progress", "post"),
         ("/v1/learners/{learner}/playlist", "patch"),
         ("/v1/learners/{learner}/playlist/{id}/progress", "post"),
         ("/v1/learners/{learner}/decks", "get"),
@@ -1403,5 +1411,156 @@ async fn playlist_http_contract_scopes_progress_and_retries_without_reviewing() 
     )
     .await;
     assert_eq!(stats["graphs"]["today"]["answer_count"], 0);
+    app.close().await;
+}
+
+#[tokio::test]
+async fn independent_audio_upload_streaming_ranges_and_profile_scope() {
+    let app = App::new().await;
+    let payload = 11 * 1024 * 1024usize;
+    let mut bytes = vec![0u8; 44 + payload];
+    bytes[..4].copy_from_slice(b"RIFF");
+    bytes[4..8].copy_from_slice(&((36 + payload) as u32).to_le_bytes());
+    bytes[8..16].copy_from_slice(b"WAVEfmt ");
+    bytes[16..20].copy_from_slice(&16u32.to_le_bytes());
+    bytes[20..22].copy_from_slice(&1u16.to_le_bytes());
+    bytes[22..24].copy_from_slice(&1u16.to_le_bytes());
+    bytes[24..28].copy_from_slice(&8000u32.to_le_bytes());
+    bytes[28..32].copy_from_slice(&16000u32.to_le_bytes());
+    bytes[32..34].copy_from_slice(&2u16.to_le_bytes());
+    bytes[34..36].copy_from_slice(&16u16.to_le_bytes());
+    bytes[36..40].copy_from_slice(b"data");
+    bytes[40..44].copy_from_slice(&(payload as u32).to_le_bytes());
+    let mut multipart = b"--boundary\r\nContent-Disposition: form-data; name=\"audio\"; filename=\"Story.wav\"\r\nContent-Type: audio/wav\r\n\r\n".to_vec();
+    multipart.extend_from_slice(&bytes);
+    multipart.extend_from_slice(b"\r\n--boundary--\r\n");
+    let response = app
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/learners/alice/audio-library/upload")
+                .header("authorization", format!("Bearer {KEY}"))
+                .header("content-type", "multipart/form-data; boundary=boundary")
+                .body(Body::from(multipart.clone()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let track: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+            .unwrap();
+    assert_eq!(track["title"], "Story");
+    assert!(track["duration"].as_f64().unwrap() > 600.0);
+    let id = track["id"].as_str().unwrap();
+    let path = format!("/v1/learners/alice/audio-library/{id}/audio");
+    for (range, expected, status) in [
+        ("bytes=0-3", b"RIFF".as_slice(), StatusCode::PARTIAL_CONTENT),
+        ("bytes=-4", &[0u8; 4], StatusCode::PARTIAL_CONTENT),
+        (
+            "bytes=999999999-",
+            b"".as_slice(),
+            StatusCode::RANGE_NOT_SATISFIABLE,
+        ),
+    ] {
+        let response = app
+            .router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(&path)
+                    .header("authorization", format!("Bearer {KEY}"))
+                    .header("range", range)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+        let data = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        assert_eq!(data.as_ref(), expected);
+    }
+    let response = app
+        .router
+        .clone()
+        .oneshot(Request::builder().uri(&path).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let response = app
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(path.replace("alice", "bob"))
+                .header("authorization", format!("Bearer {KEY}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let duplicate = app
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/learners/alice/audio-library/upload")
+                .header("authorization", format!("Bearer {KEY}"))
+                .header("content-type", "multipart/form-data; boundary=boundary")
+                .body(Body::from(multipart))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(duplicate.status(), StatusCode::CONFLICT);
+    let (_, dashboard) = call(
+        &app.router,
+        "GET",
+        "/v1/learners/alice/dashboard",
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(dashboard["phrases"], 0);
+    let (status, _) = call(
+        &app.router,
+        "POST",
+        &format!("/v1/learners/alice/audio-library/{id}/progress"),
+        json!({"version":track["version"],"event_id":"audio-event","position":1,"listened":1}),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, page) = call(
+        &app.router,
+        "GET",
+        "/v1/learners/alice/audio-library?goal=10",
+        Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(page["listened"].as_f64(), Some(1.0));
+    let (status, _) = call(
+        &app.router,
+        "DELETE",
+        &format!("/v1/learners/alice/audio-library/{id}"),
+        json!({"confirm":false}),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = call(
+        &app.router,
+        "DELETE",
+        &format!("/v1/learners/alice/audio-library/{id}"),
+        json!({"confirm":true}),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
     app.close().await;
 }

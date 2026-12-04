@@ -107,6 +107,7 @@ test("playlist order and exclusions persist, restore preserves cards, and filter
     name: "Reordenar: First audio",
     exact: true,
   });
+  await handle.scrollIntoViewIfNeeded();
   const target = page.locator(".playlist-track").first();
   const start = await handle.boundingBox(),
     end = await target.boundingBox();

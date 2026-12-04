@@ -1,0 +1,287 @@
+const { test, expect } = require("@playwright/test");
+const { randomUUID } = require("node:crypto");
+function wav(seconds = 1) {
+  const size = Math.floor(8000 * seconds) * 2,
+    bytes = Buffer.alloc(44 + size);
+  bytes.write("RIFF");
+  bytes.writeUInt32LE(36 + size, 4);
+  bytes.write("WAVEfmt ", 8);
+  bytes.writeUInt32LE(16, 16);
+  bytes.writeUInt16LE(1, 20);
+  bytes.writeUInt16LE(1, 22);
+  bytes.writeUInt32LE(8000, 24);
+  bytes.writeUInt32LE(16000, 28);
+  bytes.writeUInt16LE(2, 32);
+  bytes.writeUInt16LE(16, 34);
+  bytes.write("data", 36);
+  bytes.writeUInt32LE(size, 40);
+  return bytes;
+}
+async function open(page) {
+  const profile = randomUUID();
+  await page.addInitScript((profile) => {
+    if (!localStorage.getItem("mnemo.learner"))
+      localStorage.setItem("mnemo.learner", profile);
+  }, profile);
+  await page.goto("/playlist");
+  await expect(page.locator("#playlist-total")).toHaveText("0");
+  const base = `/web-api/learners/${profile}`,
+    headers = { "X-Mnemo-Client": "web" };
+  return { base, headers, profile };
+}
+async function library(page) {
+  await page
+    .getByRole("tab", { name: "Biblioteca de áudios", exact: true })
+    .click();
+  await expect(page.locator("#audio-library-add")).toBeVisible();
+  await expect(page.locator("#playlist-loading")).toBeHidden();
+}
+async function add(page, files, description = "História curta · Inglês") {
+  await page
+    .getByRole("button", { name: "Adicionar áudios", exact: true })
+    .click();
+  await page.locator("#audio-library-files").setInputFiles(files);
+  await page.locator("#audio-library-upload-description").fill(description);
+  await page.locator("#audio-library-upload-save").click();
+  await expect(page.locator("#audio-library-upload-dialog")).not.toBeVisible();
+}
+async function options(page, title, label) {
+  const row = page.locator(".playlist-track").filter({
+    has: page.locator(".playlist-track-info strong").filter({ hasText: title }),
+  });
+  await row.getByLabel(`Opções: ${title}`, { exact: true }).click();
+  await row.getByRole("button", { name: label, exact: true }).click();
+}
+
+test("independent uploads have their own queue, progress and goal without creating flashcards", async ({
+  page,
+}) => {
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const { base, headers } = await open(page);
+  const card = await page.request.post(`${base}/phrases/upload`, {
+    headers,
+    multipart: {
+      question: "Card audio",
+      answer: "Áudio do card",
+      audio: { name: "card.wav", mimeType: "audio/wav", buffer: wav(0.9) },
+    },
+  });
+  expect(card.ok()).toBeTruthy();
+  await page.reload();
+  await expect(page.locator("#playlist-total")).toHaveText("1");
+  await library(page);
+  await expect(page.locator("#playlist-total")).toHaveText("0");
+  await expect(page.locator("#playlist-deck-filter")).toBeHidden();
+  await add(page, [
+    { name: "The Endless Tale.wav", mimeType: "audio/wav", buffer: wav(0.5) },
+    { name: "Jack Hannaford.wav", mimeType: "audio/wav", buffer: wav(0.6) },
+  ]);
+  await expect(page.locator("#playlist-total")).toHaveText("2");
+  await expect(page.locator(".playlist-track-info strong")).toHaveText([
+    "Jack Hannaford",
+    "The Endless Tale",
+  ]);
+  await page.locator("#playlist-goal").fill("3");
+  await page.locator("#playlist-goal").press("Tab");
+  await page.locator(".playlist-track-play").first().click();
+  await expect
+    .poll(async () => {
+      const data = await (
+        await page.request.get(`${base}/audio-library`, { headers })
+      ).json();
+      return data.items.reduce((n, t) => n + t.plays, 0);
+    })
+    .toBe(2);
+  const cardQueue = await (
+    await page.request.get(`${base}/playlist`, { headers })
+  ).json();
+  expect(cardQueue.items[0].plays).toBe(0);
+  const dashboard = await (
+    await page.request.get(`${base}/dashboard`, { headers })
+  ).json();
+  expect(dashboard.phrases).toBe(1);
+  await page.getByRole("tab", { name: "Cards", exact: true }).click();
+  await expect(page.locator("#playlist-total")).toHaveText("1");
+  await expect(page.locator("#playlist-goal")).toHaveValue("10");
+  await expect(page.locator(".playlist-track-info strong")).toHaveText(
+    "Card audio",
+  );
+  await library(page);
+  await expect(page.locator("#playlist-total")).toHaveText("2");
+  await expect(page.locator("#playlist-goal")).toHaveValue("3");
+  await page.reload();
+  await expect(
+    page.getByRole("tab", { name: "Biblioteca de áudios" }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("#playlist-total")).toHaveText("2");
+  await page.screenshot({
+    path: "/tmp/mnemo-independent-audio-library.png",
+    fullPage: true,
+  });
+  expect(errors).toEqual([]);
+});
+
+test("library editing, removal, restoration and confirmed file deletion are distinct", async ({
+  page,
+}) => {
+  const { base, headers } = await open(page);
+  await library(page);
+  await add(page, { name: "Story.wav", mimeType: "audio/wav", buffer: wav(2) });
+  await options(page, "Story", "Editar detalhes");
+  await page.locator("#audio-library-title").fill("My story");
+  await page.locator("#audio-library-description").fill("Listening practice");
+  await page.locator("#audio-library-details-save").click();
+  await expect(page.locator(".playlist-track-info strong")).toHaveText(
+    "My story",
+  );
+  await options(page, "My story", "Remover da playlist");
+  await expect(page.locator("#playlist-total")).toHaveText("0");
+  await expect(page.locator("#playlist-restore")).toBeVisible();
+  await page.locator("#playlist-restore").click();
+  await expect(page.locator("#playlist-total")).toHaveText("1");
+  await options(page, "My story", "Excluir arquivo");
+  await page.locator("#audio-library-delete-cancel").click();
+  await expect(page.locator("#playlist-total")).toHaveText("1");
+  await options(page, "My story", "Excluir arquivo");
+  await page.locator("#audio-library-delete-save").click();
+  await expect(page.locator("#playlist-total")).toHaveText("0");
+  const data = await (
+    await page.request.get(`${base}/audio-library`, { headers })
+  ).json();
+  expect(data.items).toEqual([]);
+});
+
+test("uploads reject duplicates and fake audio, expose retry states and fit on mobile", async ({
+  page,
+}) => {
+  await open(page);
+  await library(page);
+  await add(page, { name: "Story.wav", mimeType: "audio/wav", buffer: wav(1) });
+  await page
+    .getByRole("button", { name: "Adicionar áudios", exact: true })
+    .click();
+  await page.locator("#audio-library-files").setInputFiles([
+    { name: "Duplicate.wav", mimeType: "audio/wav", buffer: wav(1) },
+    {
+      name: "Invalid.mp3",
+      mimeType: "audio/mpeg",
+      buffer: Buffer.from("not audio"),
+    },
+  ]);
+  await page.locator("#audio-library-upload-save").click();
+  await expect(page.locator("#audio-library-upload-error")).toBeVisible();
+  await expect(page.locator("#audio-library-upload-files")).toContainText(
+    "já está na sua biblioteca",
+  );
+  await expect(page.locator("#playlist-total")).toHaveText("1");
+  await page.locator("#audio-library-upload-cancel").click();
+  await page.setViewportSize({ width: 375, height: 812 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth > innerWidth,
+    ),
+  ).toBe(false);
+  await page.screenshot({
+    path: "/tmp/mnemo-independent-audio-mobile.png",
+    fullPage: true,
+  });
+});
+
+test("switching sources or profiles stops the old audio and retains progress in the correct queue", async ({
+  page,
+}) => {
+  const { base, headers } = await open(page);
+  await library(page);
+  await add(page, {
+    name: "Long story.wav",
+    mimeType: "audio/wav",
+    buffer: wav(8),
+  });
+  await page.locator(".playlist-track-play").click();
+  await expect
+    .poll(() => page.locator("#playlist-audio").evaluate((a) => a.currentTime))
+    .toBeGreaterThan(0.4);
+  await page.getByRole("tab", { name: "Cards", exact: true }).click();
+  await expect(page.locator("#playlist-total")).toHaveText("0");
+  expect(
+    await page
+      .locator("#playlist-audio")
+      .evaluate((a) => a.paused && !a.getAttribute("src")),
+  ).toBe(true);
+  await expect
+    .poll(async () => {
+      const data = await (
+        await page.request.get(`${base}/audio-library`, { headers })
+      ).json();
+      return data.items[0].listened;
+    })
+    .toBeGreaterThan(0.3);
+  await library(page);
+  await expect(page.locator("#playlist-total")).toHaveText("1");
+  await page.locator("#profile-button").click();
+  await page.locator("#learner-input").fill(randomUUID());
+  await page.locator("#profile-form").evaluate((form) => form.requestSubmit());
+  await expect(page.locator("#playlist-total")).toHaveText("0");
+  await expect(page.locator("#playlist-empty")).toBeVisible();
+});
+
+test("library pagination and drag ordering prioritize unfinished standalone tracks", async ({
+  page,
+}) => {
+  const { base, headers } = await open(page);
+  await library(page);
+  for (let index = 0; index < 12; index++) {
+    const response = await page.request.post(`${base}/audio-library/upload`, {
+      headers,
+      multipart: {
+        title: `Story ${index}`,
+        audio: {
+          name: "story.wav",
+          mimeType: "audio/wav",
+          buffer: wav(2 + index / 10),
+        },
+      },
+    });
+    expect(response.ok()).toBeTruthy();
+  }
+  const all = await (
+    await page.request.get(`${base}/audio-library?limit=100`, { headers })
+  ).json();
+  for (const track of all.items.slice(0, 7)) {
+    await page.request.post(`${base}/audio-library/${track.id}/progress`, {
+      headers,
+      data: {
+        version: track.version,
+        event_id: randomUUID(),
+        position: 0,
+        listened: 0,
+        completed: true,
+      },
+    });
+  }
+  await page.reload();
+  await expect(page.locator("#playlist-total")).toHaveText("12");
+  await page.locator("#playlist-goal").fill("1");
+  await page.locator("#playlist-goal").press("Tab");
+  await expect(page.locator("#playlist-tracks .playlist-track")).toHaveCount(5);
+  await expect(page.locator(".playlist-track")).toHaveCount(10);
+  await page.locator("#playlist-more").click();
+  await expect(page.locator(".playlist-track")).toHaveCount(12);
+  const title = all.items[7].title;
+  const handle = page.getByRole("button", {
+    name: `Reordenar: ${title}`,
+    exact: true,
+  });
+  await handle.focus();
+  await handle.press("Space");
+  await handle.press("ArrowDown");
+  await handle.press("Space");
+  await expect(
+    page.locator("#playlist-tracks .playlist-track-info strong").nth(1),
+  ).toHaveText(title);
+  await page.reload();
+  await expect(
+    page.locator("#playlist-tracks .playlist-track-info strong").nth(1),
+  ).toHaveText(title);
+});

@@ -1,0 +1,164 @@
+import base64
+import hashlib
+import tempfile
+import unittest
+from pathlib import Path
+
+from backend.test_playlist import wav_audio
+from backend.worker import Backend, Error
+
+
+class AudioLibraryTests(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.TemporaryDirectory()
+        self.backend = Backend(self.root.name)
+
+    def tearDown(self):
+        self.backend.close()
+        self.root.cleanup()
+
+    def call(self, operation, **args):
+        return self.backend.call(operation, "listener", args)
+
+    def upload(self, title="Story", seconds=1):
+        file = Path(self.root.name) / "upload.wav"
+        file.write_bytes(base64.b64decode(wav_audio(seconds)["data"]))
+        return self.call(
+            "audio_library_upload",
+            path=str(file),
+            content_type="audio/wav",
+            title=title,
+            description="Short story · English",
+        )
+
+    def test_files_are_outside_database_and_never_create_cards(self):
+        track = self.upload()
+        profile = self.backend.profile("listener")
+        stored = self.call("audio_library_audio", audio_id=track["id"])
+        path = Path(stored["path"])
+        folder = Path(self.root.name) / hashlib.sha256(b"listener").hexdigest()
+        self.assertEqual(path.parent, folder / "audio-library")
+        self.assertEqual(path.read_bytes(), base64.b64decode(wav_audio()["data"]))
+        self.assertAlmostEqual(track["duration"], 1)
+        self.assertEqual(self.call("dashboard")["phrases"], 0)
+        self.assertEqual(profile.col.db.scalar("SELECT COUNT(*) FROM cards"), 0)
+        for table in (
+            "audio_library_items",
+            "audio_library_progress",
+            "audio_library_events",
+        ):
+            self.assertNotIn(
+                "BLOB",
+                [
+                    row[2].upper()
+                    for row in profile.meta.execute(f"PRAGMA table_info({table})")
+                ],
+            )
+        with self.assertRaises(Error) as duplicate:
+            self.upload(title="Duplicate")
+        self.assertEqual(duplicate.exception.code, "duplicate_audio")
+        self.assertEqual(self.call("audio_library")["total"], 1)
+
+    def test_source_and_profile_progress_order_and_removals_are_isolated(self):
+        card = self.call(
+            "create_phrase", question="Card", answer="Cartão", audio=wav_audio()
+        )
+        first = self.upload("One")
+        second = self.upload("Two", 2)
+        event = dict(
+            note_id=first["id"],
+            version=first["version"],
+            event_id="same-event",
+            position=0,
+            listened=1,
+            completed=True,
+        )
+        self.call("audio_library_progress", **event)
+        self.call("audio_library_progress", **event)
+        library = self.call("audio_library", goal=1)
+        self.assertEqual(library["items"][0]["id"], second["id"])
+        self.assertEqual(library["items"][1]["plays"], 1)
+        self.assertEqual(library["listened"], 1)
+        cards = self.call("playlist")
+        self.assertEqual(cards["items"][0]["note_id"], card["note"]["id"])
+        self.assertEqual(cards["listened"], 0)
+        with self.assertRaises(Error) as private:
+            self.backend.call("audio_library_audio", "other", {"audio_id": first["id"]})
+        self.assertEqual(private.exception.status, 404)
+        with self.assertRaises(Error):
+            self.call("playlist_progress", **event)
+        self.call(
+            "audio_library_edit",
+            action="move",
+            note_id=first["id"],
+            before_note_id=second["id"],
+        )
+        self.assertEqual(self.call("audio_library")["items"][0]["id"], first["id"])
+        self.call("audio_library_edit", action="remove", note_id=first["id"])
+        self.assertEqual(self.call("audio_library")["total"], 1)
+        self.assertTrue(
+            Path(
+                self.call("audio_library_audio", audio_id=first["id"])["path"]
+            ).exists()
+        )
+        self.call("audio_library_edit", action="restore")
+        self.call(
+            "audio_library_update",
+            audio_id=first["id"],
+            title="Renamed",
+            description="New details",
+        )
+        renamed = self.call("audio_library")["items"][0]
+        self.assertEqual(renamed["title"], "Renamed")
+        self.assertEqual(renamed["plays"], 1)
+        self.assertEqual(renamed["version"], first["version"])
+        self.assertEqual(self.call("statistics")["graphs"]["today"]["answer_count"], 0)
+
+    def test_restart_backup_restore_and_anki_import_preserve_audio_files(self):
+        track = self.upload()
+        path = Path(self.call("audio_library_audio", audio_id=track["id"])["path"])
+        event = dict(
+            note_id=track["id"],
+            version=track["version"],
+            event_id="event",
+            position=0.5,
+            listened=0.5,
+        )
+        self.call("audio_library_progress", **event)
+        self.backend.close()
+        self.backend = Backend(self.root.name)
+        self.assertEqual(self.call("audio_library")["items"][0]["position"], 0.5)
+        backup = self.backend.call("backup_create", None, {})
+        self.call("audio_library_delete", audio_id=track["id"], confirm=True)
+        self.assertFalse(path.exists())
+        self.backend.call("backup_restore", None, {"id": backup["id"]})
+        self.assertTrue(path.exists())
+        self.assertEqual(self.call("audio_library")["items"][0]["position"], 0.5)
+        self.call("create_phrase", question="Export", answer="Exportar")
+        package = self.backend.call("export_collection", "listener", {})
+        self.backend.call("import_collection", "listener", {"path": package["path"]})
+        self.assertTrue(path.exists())
+        self.assertEqual(self.call("audio_library")["items"][0]["position"], 0.5)
+
+    def test_invalid_media_deletion_confirmation_and_paging(self):
+        track = self.upload()
+        file = Path(self.root.name) / "bad.wav"
+        file.write_bytes(b"not audio")
+        with self.assertRaises(Error):
+            self.call(
+                "audio_library_upload",
+                path=str(file),
+                content_type="audio/wav",
+                title="Bad",
+            )
+        with self.assertRaises(Error):
+            self.call("audio_library_delete", audio_id=track["id"])
+        with self.assertRaises(Error):
+            self.call("audio_library_update", audio_id=track["id"], title=" ")
+        page = self.call(
+            "audio_library", goal=10, limit=1, exclude_note_ids=[track["id"]]
+        )
+        self.assertEqual(page["items"], [])
+        self.assertEqual(page["total"], 1)
+        self.call("audio_library_delete", audio_id=track["id"], confirm=True)
+        self.assertEqual(self.call("audio_library")["total"], 0)

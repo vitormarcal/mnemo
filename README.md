@@ -155,6 +155,63 @@ de inclusão do próprio Anki.
 
 ## Playlist de áudios
 
+A playlist tem duas abas com filas independentes:
+
+- **Cards**: áudios das notas Anki, com filtro por baralho e sub-baralhos.
+- **Biblioteca de áudios**: arquivos enviados diretamente, sem criar notas nem
+  cartões Anki. Use **Adicionar áudios** para enviar um ou vários arquivos,
+  de até 100 MiB cada. O nome do arquivo vira o título; a descrição é opcional.
+
+As abas compartilham o player, os atalhos, a paginação de dez faixas e a separação
+por meta. A ordem, as remoções, as escutas e o tempo ouvido são independentes por
+origem e perfil. Cada origem tem sua própria meta local no navegador. Trocar de
+aba ou perfil interrompe o áudio anterior; nenhum arquivo da outra fila é
+reproduzido automaticamente.
+
+Na biblioteca, o menu **⋯** permite editar título e descrição, remover a faixa
+apenas da playlist ou excluir o arquivo e seu progresso mediante confirmação.
+Editar os detalhes preserva as escutas. Arquivos idênticos são detectados por
+SHA-256 e não são adicionados duas vezes ao mesmo perfil. Há estados individuais
+para envios em lote: arquivos já enviados não são reenviados ao tentar novamente.
+
+### Armazenamento da biblioteca
+
+Os **binários ficam no sistema de arquivos, não no SQLite**:
+`MNEMO_DATA_DIR/<hash-do-perfil>/audio-library/<id>.<extensão>`. O banco lateral
+`mnemo.sqlite3` contém apenas títulos, descrições, caminhos/identificadores,
+hashes, duração e progresso. Os arquivos não vão para a pasta de mídia do Anki.
+O upload é transmitido para um arquivo temporário e instalado na pasta persistente
+antes da confirmação; a entrega de áudio usa streaming e aceita requisições Range.
+
+No Docker, `MNEMO_DATA_DIR=/data` já está coberto por volume:
+
+- Desenvolvimento: volume nomeado `data:/data` em `compose.dev.yaml`.
+- Produção: bind mount `/dataPool/docker/data/mnemo/data:/data` no Mordor.
+
+Portanto, recriar/atualizar o container preserva os arquivos, sem precisar de um
+volume adicional. O backup completo do Mnemo inclui a biblioteca e seu progresso.
+A exportação `.colpkg` continua sendo apenas do Anki; importar uma coleção
+preserva os arquivos e os dados da biblioteca independente já existente.
+
+### API da biblioteca
+
+Os endpoints de biblioteca são autenticados e isolados por perfil:
+
+- `GET /v1/learners/{learner}/audio-library?goal=10&limit=10`: consulta a fila.
+- `POST /v1/learners/{learner}/audio-library/query`: próxima página com `goal`,
+  `limit` e `exclude_audio_ids`.
+- `POST /v1/learners/{learner}/audio-library/upload`: multipart com `audio`,
+  `title` opcional e `description` opcional, limite de 100 MiB por arquivo.
+- `PATCH /v1/learners/{learner}/audio-library`: organiza a fila com `action`,
+  `audio_id` e `before_audio_id`/`after_audio_id` quando aplicável.
+- `PATCH /v1/learners/{learner}/audio-library/{id}`: altera título e descrição.
+- `DELETE /v1/learners/{learner}/audio-library/{id}`: exclui com `confirm=true`.
+- `GET /v1/learners/{learner}/audio-library/{id}/audio`: entrega o arquivo.
+- `POST /v1/learners/{learner}/audio-library/{id}/progress`: registra escuta com
+  versão e `event_id`, usando a mesma semântica de repetição segura da fila de cards.
+
+### Fila dos cards
+
 A página **Playlist** (`/playlist`) reúne os cards com áudio do perfil e baralho
 selecionados, incluindo sub-baralhos. Cada nota aparece uma única vez. Arquivos
 que não existem mais na coleção não entram na lista.

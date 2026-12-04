@@ -17,10 +17,14 @@ else:
 
 
 class Playlist:
-    def __init__(self, profile):
+    def __init__(self, profile, namespace="playlist"):
+        if namespace not in ("playlist", "audio_library"):
+            raise ValueError("Invalid playlist namespace")
+        self.namespace = namespace
         self.p = profile
         self.db = profile.meta
-        self.db.executescript("""
+        self.db.executescript(
+            """
             CREATE TABLE IF NOT EXISTS playlist_settings (
                 id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL
             );
@@ -35,12 +39,24 @@ class Playlist:
             CREATE TABLE IF NOT EXISTS playlist_events (
                 event_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, created REAL NOT NULL
             );
-        """)
+        """.replace("playlist_", self.namespace + "_")
+        )
+
+    def execute(self, query, parameters=()):
+        return self.db.execute(
+            query.replace("playlist_", self.namespace + "_"), parameters
+        )
+
+    def resolve_media(self, track_id):
+        return self.media(self.p.get_note(track_id))
+
+    def save_duration(self, track_id, duration):
+        self.execute(
+            "UPDATE playlist_audio SET duration=? WHERE note_id=?", (duration, track_id)
+        )
 
     def settings(self):
-        row = self.db.execute(
-            "SELECT body FROM playlist_settings WHERE id=1"
-        ).fetchone()
+        row = self.execute("SELECT body FROM playlist_settings WHERE id=1").fetchone()
         return (
             json.loads(row[0])
             if row
@@ -48,7 +64,7 @@ class Playlist:
         )
 
     def save(self, settings):
-        self.db.execute(
+        self.execute(
             "INSERT OR REPLACE INTO playlist_settings VALUES(1,?)",
             (json.dumps(settings),),
         )
@@ -65,7 +81,7 @@ class Playlist:
             version = hashlib.sha256(
                 f"{filename}:{stat.st_size}:{stat.st_mtime_ns}".encode()
             ).hexdigest()
-            cached = self.db.execute(
+            cached = self.execute(
                 "SELECT version,duration FROM playlist_audio WHERE note_id=?",
                 (str(note.id),),
             ).fetchone()
@@ -80,7 +96,7 @@ class Playlist:
                     duration = None
             except (mutagen.MutagenError, ValueError, OSError):
                 duration = None
-            self.db.execute(
+            self.execute(
                 "INSERT OR REPLACE INTO playlist_audio VALUES(?,?,?)",
                 (str(note.id), version, duration),
             )
@@ -105,7 +121,7 @@ class Playlist:
             if not media:
                 continue
             version, duration = media
-            progress = self.db.execute(
+            progress = self.execute(
                 "SELECT * FROM playlist_progress WHERE note_id=? AND version=?",
                 (str(nid), version),
             ).fetchone()
@@ -238,8 +254,7 @@ class Playlist:
             )
         ):
             raise Error(422, "validation_error", "Invalid listening progress")
-        note = self.p.get_note(note_id)
-        media = self.media(note)
+        media = self.resolve_media(note_id)
         if not media:
             raise Error(404, "not_found", "Audio not found")
         if media[0] != version:
@@ -250,38 +265,35 @@ class Playlist:
                 separators=(",", ":"),
             ).encode()
         ).hexdigest()
-        self.db.execute("BEGIN IMMEDIATE")
+        self.execute("BEGIN IMMEDIATE")
         with self.db:
-            previous = self.db.execute(
+            previous = self.execute(
                 "SELECT fingerprint FROM playlist_events WHERE event_id=?", (event_id,)
             ).fetchone()
             if previous and previous[0] != fingerprint:
                 raise Error(409, "event_conflict", "Listening event was already used")
-            inserted = self.db.execute(
+            inserted = self.execute(
                 "INSERT OR IGNORE INTO playlist_events VALUES(?,?,?)",
                 (event_id, fingerprint, time.time()),
             ).rowcount
             if inserted:
-                self.db.execute(
+                self.execute(
                     "INSERT INTO playlist_progress(note_id,version) VALUES(?,?) "
                     "ON CONFLICT(note_id) DO UPDATE SET version=excluded.version,position=0,listened=0,plays=0 "
                     "WHERE playlist_progress.version!=excluded.version",
                     (note_id, version),
                 )
-                self.db.execute(
+                self.execute(
                     "UPDATE playlist_progress SET position=?,listened=listened+?,plays=plays+? WHERE note_id=?",
                     (position, listened, int(completed), note_id),
                 )
                 if media[1] is None and duration:
-                    self.db.execute(
-                        "UPDATE playlist_audio SET duration=? WHERE note_id=?",
-                        (duration, note_id),
-                    )
+                    self.save_duration(note_id, duration)
                 settings = self.settings()
                 settings["current"] = note_id
                 self.save(settings)
         return dict(
-            self.db.execute(
+            self.execute(
                 "SELECT * FROM playlist_progress WHERE note_id=?", (note_id,)
             ).fetchone()
         )

@@ -2424,3 +2424,168 @@ body:not(.library-page) .stat {
     display: none;
   }
 }
+
+.playlist-source-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin: 28px 0 0;
+}
+.playlist-source-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 24px;
+  background: #f1f3f2;
+}
+.playlist-source-tabs button {
+  border: none;
+  background: transparent;
+  color: #87909c;
+  font-size: 13px;
+  padding: 8px 16px;
+  border-radius: 20px;
+}
+.playlist-source-tabs button[aria-selected="true"] {
+  color: #2c473c;
+  background: white;
+  box-shadow: 0 1px 4px #253e3510;
+}
+.audio-library-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid #c9e5d8;
+  background: #f1f8f5;
+  color: #287b60;
+  border-radius: 22px;
+  padding: 10px 16px;
+  font-size: 12px;
+}
+.audio-library-add svg {
+  width: 16px;
+  height: 16px;
+}
+.audio-library-file-picker {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 26px 16px;
+  margin-bottom: 14px;
+  border: 1px dashed #b7d4c6;
+  border-radius: 12px;
+  background: #f7fbf9;
+  cursor: pointer;
+  text-align: center;
+}
+.audio-library-file-picker svg {
+  width: 26px;
+  height: 26px;
+  color: var(--green);
+}
+.audio-library-file-picker strong {
+  font-size: 14px;
+  color: #287b60;
+  font-weight: 500;
+}
+.audio-library-file-picker span {
+  font-size: 11px;
+  color: #87909c;
+  line-height: 1.6;
+}
+#audio-library-files {
+  width: 100%;
+  font-size: 12px;
+  margin-bottom: 12px;
+}
+#audio-library-upload-form > label:not(.audio-library-file-picker),
+#audio-library-upload-title-field > label,
+#audio-library-details-form > label {
+  display: block;
+  font-size: 12px;
+  margin: 16px 0 8px;
+  color: #77818b;
+}
+#audio-library-upload-form .optional,
+#audio-library-details-form .optional {
+  color: #9ba3aa;
+  font-size: 11px;
+}
+.audio-library-upload-files {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 16px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.audio-library-upload-files li {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.audio-library-upload-files strong {
+  font-weight: 500;
+  display: block;
+}
+.audio-library-upload-files span {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: #87909c;
+}
+.audio-library-upload-files .audio-library-upload-failed {
+  color: #b04747;
+}
+.audio-library-menu {
+  position: relative;
+}
+.audio-library-menu summary {
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  list-style: none;
+  padding: 5px;
+  color: #87909c;
+}
+.audio-library-menu summary::-webkit-details-marker {
+  display: none;
+}
+.audio-library-menu-actions {
+  display: flex;
+  flex-direction: column;
+  position: absolute;
+  right: 0;
+  top: 100%;
+  z-index: 10;
+  min-width: 165px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: white;
+  box-shadow: 0 5px 20px #253e351a;
+  padding: 5px;
+}
+.audio-library-menu-actions .text-button {
+  display: block;
+  text-align: left;
+  padding: 10px 12px;
+  font-size: 12px;
+  white-space: nowrap;
+  border-radius: 6px;
+}
+.audio-library-menu-actions button:hover {
+  background: #f1f8f5;
+  color: #287b60;
+}
+.audio-library-danger {
+  background: #b65353 !important;
+}
+@media (max-width: 700px) {
+  .playlist-source-tabs button {
+    font-size: 12px;
+    padding: 8px 12px;
+  }
+}

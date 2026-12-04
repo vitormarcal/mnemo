@@ -39,6 +39,32 @@ pub fn routes() -> Router<AppState> {
             "/learners/{learner}/playlist/{id}/progress",
             post(playlist_progress),
         )
+        .route(
+            "/learners/{learner}/audio-library",
+            get(crate::audio_library::list).patch(crate::audio_library::edit),
+        )
+        .route(
+            "/learners/{learner}/audio-library/query",
+            post(crate::audio_library::page),
+        )
+        .route(
+            "/learners/{learner}/audio-library/upload",
+            post(crate::audio_library::upload).layer(DefaultBodyLimit::max(
+                crate::audio_library::MAX_UPLOAD + 65536,
+            )),
+        )
+        .route(
+            "/learners/{learner}/audio-library/{id}",
+            axum::routing::patch(crate::audio_library::update).delete(crate::audio_library::delete),
+        )
+        .route(
+            "/learners/{learner}/audio-library/{id}/audio",
+            get(crate::audio_library::file),
+        )
+        .route(
+            "/learners/{learner}/audio-library/{id}/progress",
+            post(crate::audio_library::progress),
+        )
         .route("/learners/{learner}/decks", get(decks).post(create_deck))
         .route("/learners/{learner}/decks/{id}", delete(delete_deck))
         .route(

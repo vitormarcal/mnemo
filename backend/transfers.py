@@ -104,6 +104,9 @@ def import_collection(backend, learner, path):
         if current.exists():
             shutil.copy2(current, folder / "mnemo.sqlite3")
             clear_transport(folder)
+        independent_audio = backend.root / name / "audio-library"
+        if independent_audio.exists():
+            shutil.copytree(independent_audio, folder / "audio-library", symlinks=True)
         (folder / "profile.json").write_text(json.dumps({"learner_id": learner}))
         backend.backups.install(staging, replace_all=False)
     dashboard = backend.profile(learner).dashboard()

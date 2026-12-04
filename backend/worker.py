@@ -31,6 +31,7 @@ from anki.scheduler.v3 import SchedulingStates
 from google.protobuf.json_format import MessageToDict
 
 if __package__:
+    from .audio_library import AudioLibrary
     from .backups import Backups
     from .content import read_answer, write_answer
     from .errors import Error
@@ -39,6 +40,7 @@ if __package__:
     from .scheduler import configure_anki
     from .transfers import export_collection, import_collection
 else:
+    from audio_library import AudioLibrary
     from backups import Backups
     from content import read_answer, write_answer
     from errors import Error
@@ -188,6 +190,7 @@ class Profile:
         self.model = self.col.models.by_name("Mnemo Phrase")
         self.library = PhraseLibrary(self.col, self.model)
         self.playlist = Playlist(self)
+        self.audio_library = AudioLibrary(self, folder)
         self.recover_pending()
         self.cleanup_transport()
 
@@ -991,6 +994,20 @@ class Profile:
             return self.create_deck(args["name"])
         if operation == "list_phrases":
             return self.list_phrases(**args)
+        if operation == "audio_library":
+            return self.audio_library.page(**args)
+        if operation == "audio_library_edit":
+            return self.audio_library.edit(**args)
+        if operation == "audio_library_progress":
+            return self.audio_library.progress(**args)
+        if operation == "audio_library_upload":
+            return self.audio_library.upload(**args)
+        if operation == "audio_library_audio":
+            return self.audio_library.file(args["audio_id"])
+        if operation == "audio_library_update":
+            return self.audio_library.update(**args)
+        if operation == "audio_library_delete":
+            return self.audio_library.delete(**args)
         if operation == "playlist":
             return self.playlist.page(**args)
         if operation == "playlist_edit":
