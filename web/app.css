@@ -2398,3 +2398,29 @@ body:not(.library-page) .stat {
   text-align: center;
   border-radius: 8px;
 }
+
+.playlist-controls {
+  padding-bottom: 16px;
+}
+.playlist-controls .playlist-shortcut {
+  position: absolute;
+  bottom: -15px;
+  left: 50%;
+  transform: translateX(-50%);
+  height: 12px;
+  min-width: 0;
+  border: none;
+  padding: 0;
+  font-size: 9px;
+  color: #bdc8c1;
+  opacity: 0.7;
+  pointer-events: none;
+}
+@media (hover: none) and (pointer: coarse) {
+  .playlist-controls {
+    padding-bottom: 0;
+  }
+  .playlist-shortcut {
+    display: none;
+  }
+}

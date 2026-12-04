@@ -161,6 +161,10 @@ que não existem mais na coleção não entram na lista.
 
 O player oferece reprodução contínua, anterior/próximo, avanço e retorno de cinco
 segundos, busca pela barra, volume, modo aleatório e repetição de faixa ou da lista.
+Na playlist, `Espaço` reproduz/pausa; `←` e `→` voltam/avançam cinco segundos;
+`Shift` + `←`/`→` muda para a faixa anterior/próxima, entre as faixas carregadas.
+Os atalhos aparecem nos controles, sem legenda adicional, e não interferem em
+campos de edição, sliders, diálogos ou na reordenação das faixas.
 A lista permite arrastar as faixas pela alça, com mouse ou toque, e removê-las
 apenas da playlist. No teclado, selecione a alça, pressione Espaço, use as setas
 e confirme com Espaço; Escape cancela. A ordem é salva sem interromper o áudio; **Restaurar

@@ -708,3 +708,118 @@ test("completed first pages do not hide unfinished tracks on refresh or goal cha
     page.locator("#playlist-tracks .playlist-track-info strong"),
   ).toHaveText(all.slice(0, 10).map((t) => t.question));
 });
+
+test("playlist keyboard shortcuts play, pause, seek and change tracks with discrete button hints", async ({
+  page,
+}) => {
+  await setup(page, 20);
+  await page.locator("body").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Space");
+  await expect
+    .poll(() =>
+      page
+        .locator("#playlist-audio")
+        .evaluate((a) => !a.paused && a.currentTime > 0),
+    )
+    .toBe(true);
+  await page.keyboard.press("Space");
+  expect(await page.locator("#playlist-audio").evaluate((a) => a.paused)).toBe(
+    true,
+  );
+  const paused = await page
+    .locator("#playlist-audio")
+    .evaluate((a) => a.currentTime);
+  await page.keyboard.press("ArrowRight");
+  await expect
+    .poll(() => page.locator("#playlist-audio").evaluate((a) => a.currentTime))
+    .toBeCloseTo(paused + 5, 1);
+  await page.keyboard.press("ArrowLeft");
+  await expect
+    .poll(() => page.locator("#playlist-audio").evaluate((a) => a.currentTime))
+    .toBeCloseTo(paused, 1);
+  await page.keyboard.press("Shift+ArrowRight");
+  await expect(page.locator("#playlist-title")).toHaveText("First audio");
+  await page.keyboard.press("Shift+ArrowLeft");
+  await expect(page.locator("#playlist-title")).toHaveText("Second audio");
+  await page.keyboard.press("Space");
+  await expect(page.locator("#playlist-play")).toHaveAttribute(
+    "aria-label",
+    "Reproduzir",
+  );
+  await expect(page.locator("#playlist-play kbd")).toHaveText("Espaço");
+  await expect(page.locator("#playlist-backward kbd")).toHaveText("←");
+  await expect(page.locator("#playlist-forward kbd")).toHaveText("→");
+  await expect(page.locator("#playlist-next")).toHaveAttribute(
+    "title",
+    "Próxima faixa (Shift + →)",
+  );
+  const title = await page.locator("#playlist-title").textContent();
+  await page.keyboard.press("Control+ArrowRight");
+  await expect(page.locator("#playlist-title")).toHaveText(title);
+  await page.screenshot({
+    path: "/tmp/mnemo-playlist-shortcuts.png",
+    fullPage: true,
+  });
+});
+
+test("playlist shortcuts leave inputs, sliders, dialogs and drag handles to their own controls", async ({
+  page,
+}) => {
+  await setup(page, 20);
+  await page.locator(".playlist-track-play").first().click();
+  await expect
+    .poll(() => page.locator("#playlist-audio").evaluate((a) => a.currentTime))
+    .toBeGreaterThan(0.1);
+  await page.keyboard.press("Shift+ArrowRight");
+  await expect(page.locator("#playlist-title")).toHaveText("First audio");
+  await page.keyboard.press("Shift+ArrowLeft");
+  await expect(page.locator("#playlist-title")).toHaveText("Second audio");
+  await expect
+    .poll(() => page.locator("#playlist-audio").evaluate((a) => !a.paused))
+    .toBe(true);
+  await page.locator("#playlist-goal").focus();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Shift+ArrowRight");
+  expect(await page.locator("#playlist-audio").evaluate((a) => a.paused)).toBe(
+    false,
+  );
+  await expect(page.locator("#playlist-title")).toHaveText("Second audio");
+  await page.locator("#playlist-volume").focus();
+  await page.keyboard.press("Space");
+  expect(await page.locator("#playlist-audio").evaluate((a) => a.paused)).toBe(
+    false,
+  );
+  await page.locator("#profile-button").click();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Shift+ArrowRight");
+  expect(await page.locator("#playlist-audio").evaluate((a) => a.paused)).toBe(
+    false,
+  );
+  await expect(page.locator("#playlist-title")).toHaveText("Second audio");
+  await page.keyboard.press("Escape");
+  const handle = page.getByRole("button", {
+    name: "Reordenar: Second audio",
+    exact: true,
+  });
+  await handle.focus();
+  await handle.press("Space");
+  expect(await page.locator("#playlist-audio").evaluate((a) => a.paused)).toBe(
+    false,
+  );
+  await handle.press("Escape");
+  await page.locator("#playlist-play").click();
+  await page.locator("body").click({ position: { x: 5, y: 5 } });
+  await page.evaluate(() =>
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        bubbles: true,
+        code: "Space",
+        key: " ",
+        repeat: true,
+      }),
+    ),
+  );
+  expect(await page.locator("#playlist-audio").evaluate((a) => a.paused)).toBe(
+    true,
+  );
+});

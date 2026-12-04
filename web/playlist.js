@@ -42,6 +42,23 @@
     "forward",
   ])
     $("playlist-" + name).replaceChildren(icon(name));
+  function shortcutHint(text) {
+    const hint = element("kbd", "playlist-shortcut", text);
+    hint.setAttribute("aria-hidden", "true");
+    return hint;
+  }
+  for (const [name, shortcut, title, hint] of [
+    ["play", "Space", "Reproduzir / pausar (Espaço)", "Espaço"],
+    ["backward", "ArrowLeft", "Voltar 5 segundos (←)", "←"],
+    ["forward", "ArrowRight", "Avançar 5 segundos (→)", "→"],
+    ["previous", "Shift+ArrowLeft", "Faixa anterior (Shift + ←)", null],
+    ["next", "Shift+ArrowRight", "Próxima faixa (Shift + →)", null],
+  ]) {
+    const button = $("playlist-" + name);
+    button.setAttribute("aria-keyshortcuts", shortcut);
+    button.title = title;
+    if (hint) button.append(shortcutHint(hint));
+  }
   for (const [index, name] of ["list", "clock", "headphones"].entries())
     document
       .querySelectorAll(".playlist-metrics > div > span")
@@ -495,7 +512,11 @@
   }
   function updatePlayer() {
     const playing = !audio.paused && !audio.ended;
-    $("playlist-play").replaceChildren(icon(playing ? "pause" : "play"));
+    $("playlist-play").replaceChildren(
+      icon(playing ? "pause" : "play"),
+      shortcutHint("Espaço"),
+    );
+    $("playlist-play").title = `${playing ? "Pausar" : "Reproduzir"} (Espaço)`;
     $("playlist-play").setAttribute(
       "aria-label",
       playing ? "Pausar" : "Reproduzir",
@@ -930,12 +951,50 @@
   $("playlist-play").addEventListener("click", toggle);
   $("playlist-next").addEventListener("click", () => advance(1));
   $("playlist-previous").addEventListener("click", () => advance(-1));
-  $("playlist-backward").addEventListener("click", () => {
-    if (audio.src) audio.currentTime = Math.max(0, audio.currentTime - 5);
-  });
-  $("playlist-forward").addEventListener("click", () => {
-    if (Number.isFinite(audio.duration))
-      audio.currentTime = Math.min(audio.duration, audio.currentTime + 5);
+  function seekBy(seconds) {
+    if (!audio.getAttribute("src") || !Number.isFinite(audio.duration)) return;
+    audio.currentTime = Math.max(
+      0,
+      Math.min(audio.duration, audio.currentTime + seconds),
+    );
+  }
+  $("playlist-backward").addEventListener("click", () => seekBy(-5));
+  $("playlist-forward").addEventListener("click", () => seekBy(5));
+  document.addEventListener("keydown", (event) => {
+    if (
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      activeDrag ||
+      state.screen !== "dashboard" ||
+      $("playlist-page").hidden ||
+      document.querySelector("dialog[open]")
+    )
+      return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (
+      target?.closest(
+        "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']",
+      )
+    )
+      return;
+    if (
+      target?.closest("button, a, summary") &&
+      !target.closest(".playlist-controls, .playlist-track-play")
+    )
+      return;
+    if (event.code === "Space" && !event.shiftKey) {
+      event.preventDefault();
+      if (!event.repeat) toggle();
+    } else if (["ArrowLeft", "ArrowRight"].includes(event.key)) {
+      event.preventDefault();
+      if (event.repeat) return;
+      const direction = event.key === "ArrowLeft" ? -1 : 1;
+      if (event.shiftKey) advance(direction);
+      else seekBy(direction * 5);
+    }
   });
   $("playlist-seek").addEventListener("input", (event) => {
     audio.currentTime = Number(event.target.value);
