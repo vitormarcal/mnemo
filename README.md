@@ -172,7 +172,7 @@ do histórico de revisões. Ao atualizar a página, o player seleciona a primeir
 posição zero. É preciso iniciar a reprodução manualmente. O progresso é sincronizado durante a reprodução e ao pausar; falhas de
 conexão deixam eventos pendentes no navegador para uma nova tentativa, sem contar
 uma escuta duas vezes. Pular a barra não soma o trecho pulado ao tempo ouvido nem
-conclui uma escuta. A meta de 5, 10 ou 20 escutas é uma preferência local. Ao atingir a
+conclui uma escuta. A meta é um número inteiro positivo editável, salvo como preferência local. Ao atingir a
 meta, a faixa passa automaticamente para **Meta concluída**, abaixo de **Em
 andamento**. Aumentar a meta traz de volta as faixas abaixo do novo valor;
 diminuí-la reclassifica as que já atingiram esse valor. O histórico de escutas é

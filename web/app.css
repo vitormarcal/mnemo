@@ -1964,7 +1964,8 @@ body:not(.library-page) .stat {
   font-size: 11px;
   color: #87909c;
 }
-.playlist-list-heading select {
+.playlist-list-heading select,
+.playlist-list-heading input[type="number"] {
   width: 55px;
   padding: 4px;
   min-height: 28px;
@@ -2390,4 +2391,10 @@ body:not(.library-page) .stat {
   font-size: 13px;
   line-height: 1.5;
   margin: -12px 0 24px;
+}
+
+.playlist-list-heading input[type="number"] {
+  width: 84px;
+  text-align: center;
+  border-radius: 8px;
 }

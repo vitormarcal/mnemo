@@ -284,11 +284,17 @@
         <h2>Suas faixas <span id="playlist-loaded"></span></h2>
         <div>
           <label for="playlist-goal">Meta de escutas</label
-          ><select id="playlist-goal">
-            <option value="5">5</option>
-            <option value="10" selected>10</option>
-            <option value="20">20</option></select
-          ><button
+          ><input
+            id="playlist-goal"
+            type="number"
+            min="1"
+            max="9007199254740991"
+            step="1"
+            value="10"
+            inputmode="numeric"
+            required
+          />
+          <button
             id="playlist-restore"
             class="text-button"
             type="button"

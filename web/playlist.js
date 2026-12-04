@@ -319,7 +319,7 @@
       }
     }
     goal = Number(localStorage.getItem("mnemo.playlist.goal")) || 10;
-    if (![5, 10, 20].includes(goal)) goal = 10;
+    if (!Number.isSafeInteger(goal) || goal < 1) goal = 10;
   } catch {
     pending = [];
   }
@@ -564,8 +564,14 @@
       const progress = element("div", "playlist-track-progress");
       const bars = element("div", "playlist-segments");
       bars.setAttribute("aria-hidden", "true");
-      for (let i = 0; i < goal; i++)
-        bars.append(element("span", i < track.plays ? "filled" : ""));
+      const segmentCount = Math.min(goal, 20);
+      for (let i = 0; i < segmentCount; i++)
+        bars.append(
+          element(
+            "span",
+            track.plays / goal >= (i + 1) / segmentCount ? "filled" : "",
+          ),
+        );
       progress.append(
         bars,
         element("small", "", `${track.plays}/${goal} escutas`),
@@ -913,8 +919,24 @@
     if (shuffle && selected && audio.getAttribute("src"))
       shufflePlayed.add(selected.note_id);
   });
+  $("playlist-goal").addEventListener("input", (event) =>
+    event.target.setCustomValidity(""),
+  );
   $("playlist-goal").addEventListener("change", (event) => {
-    goal = Number(event.target.value);
+    const nextGoal = Number(event.target.value);
+    if (
+      !Number.isSafeInteger(nextGoal) ||
+      nextGoal < 1 ||
+      !event.target.checkValidity()
+    ) {
+      event.target.setCustomValidity(
+        "Informe uma meta inteira maior que zero.",
+      );
+      event.target.reportValidity();
+      return;
+    }
+    event.target.setCustomValidity("");
+    goal = nextGoal;
     activeDrag = null;
     $("playlist-goal-status").textContent =
       `Meta atualizada para ${goal} escutas. As faixas foram reorganizadas.`;

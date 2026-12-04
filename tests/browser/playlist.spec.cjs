@@ -378,14 +378,16 @@ test("finishing the goal moves a track to completed and changing the goal reclas
   await expect(page.locator("#playlist-completed-tracks")).toContainText(
     "10/10 escutas",
   );
-  await page.locator("#playlist-goal").selectOption("20");
+  await page.locator("#playlist-goal").fill("20");
+  await page.locator("#playlist-goal").press("Tab");
   await expect(page.locator("#playlist-completed")).toBeHidden();
   await expect(page.locator("#playlist-tracks .playlist-track")).toHaveCount(2);
   await expect(page.locator("#playlist-tracks")).toContainText("10/20 escutas");
   await page.reload();
   await expect(page.locator("#playlist-goal")).toHaveValue("20");
   await expect(page.locator("#playlist-tracks .playlist-track")).toHaveCount(2);
-  await page.locator("#playlist-goal").selectOption("5");
+  await page.locator("#playlist-goal").fill("5");
+  await page.locator("#playlist-goal").press("Tab");
   await expect(page.locator("#playlist-completed-tracks")).toContainText(
     "10/5 escutas",
   );
@@ -432,7 +434,8 @@ test("completed tracks support ordering and a higher goal keeps playback running
     .poll(() => page.locator("#playlist-audio").evaluate((a) => a.currentTime))
     .toBeGreaterThan(0.2);
   const source = await page.locator("#playlist-audio").evaluate((a) => a.src);
-  await page.locator("#playlist-goal").selectOption("20");
+  await page.locator("#playlist-goal").fill("20");
+  await page.locator("#playlist-goal").press("Tab");
   await expect(page.locator("#playlist-tracks .playlist-track")).toHaveCount(2);
   expect(
     await page.locator("#playlist-audio").evaluate((a) => !a.paused && a.src),
@@ -592,3 +595,46 @@ for (const random of [false, true]) {
       .toBe(true);
   });
 }
+
+test("custom listening goals above twenty persist and invalid values do not change the goal", async ({
+  page,
+}) => {
+  const { base } = await setup(page, 8);
+  await seedPlays(page, base, 10, true);
+  await page.reload();
+  await expect(
+    page.locator("#playlist-completed-tracks .playlist-track"),
+  ).toHaveCount(2);
+  const goal = page.locator("#playlist-goal");
+  await goal.fill("37");
+  await goal.press("Tab");
+  await expect(page.locator("#playlist-completed")).toBeHidden();
+  await expect(page.locator("#playlist-tracks")).toContainText("10/37 escutas");
+  await page.reload();
+  await expect(goal).toHaveValue("37");
+  await expect(page.locator("#playlist-tracks")).toContainText("10/37 escutas");
+  for (const invalid of ["0", "-1", "2.5", ""]) {
+    await goal.fill(invalid);
+    await goal.press("Tab");
+    expect(await goal.evaluate((input) => input.checkValidity())).toBe(false);
+    await expect(page.locator("#playlist-tracks")).toContainText(
+      "10/37 escutas",
+    );
+    expect(
+      await page.evaluate(() => localStorage.getItem("mnemo.playlist.goal")),
+    ).toBe("37");
+  }
+  await goal.fill("100000");
+  await goal.press("Tab");
+  await expect(page.locator("#playlist-tracks")).toContainText(
+    "10/100000 escutas",
+  );
+  await expect(
+    page.locator(".playlist-segments").first().locator("span"),
+  ).toHaveCount(20);
+  await goal.fill("1");
+  await goal.press("Tab");
+  await expect(
+    page.locator("#playlist-completed-tracks .playlist-track"),
+  ).toHaveCount(2);
+});
