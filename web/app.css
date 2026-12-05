@@ -2783,3 +2783,94 @@ body:not(.library-page) .stat {
     min-height: 44px;
   }
 }
+
+.playlist-completed {
+  border-top: 0;
+  padding-top: 0;
+}
+.playlist-completed-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-bottom: 10px;
+}
+.playlist-completed .playlist-group-heading {
+  margin: 0;
+  color: #87909c;
+}
+.playlist-play-completed {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: white;
+  color: #4d575c;
+  font-size: 11px;
+}
+.playlist-play-completed svg {
+  width: 12px;
+  height: 12px;
+}
+.playlist-play-completed:hover {
+  background: #e7f3ee;
+}
+.playlist-track.is-completed {
+  background: #e8f4ef;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+.playlist-track.is-completed .playlist-track-info strong {
+  color: #75857f;
+}
+.playlist-track.is-completed.active .playlist-track-info strong {
+  color: var(--green);
+}
+.playlist-track.is-completed .playlist-track-play {
+  background: transparent;
+  color: var(--green);
+}
+.playlist-track.is-completed .playlist-drag-handle {
+  color: var(--green);
+}
+.playlist-track.is-completed .playlist-drag-handle svg {
+  width: 18px;
+  height: 18px;
+}
+.playlist-track.is-completed .playlist-track-duration {
+  display: none;
+}
+.playlist-track.is-completed .playlist-track-progress small {
+  min-width: 65px;
+}
+.playlist-track.is-completed .playlist-track-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+@media (max-width: 700px) {
+  .playlist-play-completed {
+    min-height: 44px;
+  }
+  .playlist-track.is-completed .playlist-track-actions {
+    gap: 2px;
+  }
+  .playlist-track.is-completed .playlist-track-actions > button,
+  .playlist-track.is-completed .audio-library-menu > summary {
+    min-width: 36px;
+    min-height: 44px;
+  }
+}
+@media (max-width: 700px) {
+  .playlist-track.is-completed {
+    grid-template-columns: 16px 32px minmax(0, 1fr);
+  }
+  .playlist-track.is-completed .playlist-track-actions {
+    grid-column: 3;
+    justify-self: end;
+  }
+}

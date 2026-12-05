@@ -430,13 +430,21 @@
           aria-labelledby="playlist-completed-heading"
           hidden
         >
-          <h3 id="playlist-completed-heading" class="playlist-group-heading">
-            Meta concluída <span id="playlist-completed-count">0</span>
-          </h3>
-          <p class="playlist-group-empty">
-            Estas faixas já atingiram a meta. Aumente a meta para continuar
-            avançando.
-          </p>
+          <div class="playlist-completed-heading">
+            <h3 id="playlist-completed-heading" class="playlist-group-heading">
+              Concluídos <span id="playlist-completed-count">0</span>
+            </h3>
+            <button
+              id="playlist-play-completed"
+              type="button"
+              class="playlist-play-completed"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m8 5 11 7-11 7z" fill="currentColor" />
+              </svg>
+              Escutar áudios concluídos
+            </button>
+          </div>
           <ol
             id="playlist-completed-tracks"
             class="playlist-tracks"

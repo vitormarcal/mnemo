@@ -250,10 +250,14 @@ posição zero. É preciso iniciar a reprodução manualmente. O progresso é si
 conexão deixam eventos pendentes no navegador para uma nova tentativa, sem contar
 uma escuta duas vezes. Pular a barra não soma o trecho pulado ao tempo ouvido nem
 conclui uma escuta. A meta é um número inteiro positivo editável, salvo como preferência local. Ao atingir a
-meta, a faixa passa automaticamente para **Meta concluída**, abaixo de **Em
+meta, a faixa passa automaticamente para **Concluídos**, abaixo de **Em
 andamento**. Aumentar a meta traz de volta as faixas abaixo do novo valor;
 diminuí-la reclassifica as que já atingiram esse valor. O histórico de escutas é
 preservado, e as faixas podem ser reordenadas dentro de cada grupo.
+As faixas concluídas usam fundo verde suave, indicador de conclusão e total de
+escutas. **Escutar áudios concluídos** reproduz somente as concluídas carregadas,
+respeitando pausa, aleatório e repetição. **Ouvir do início** reinicia a faixa sem
+apagar as escutas; a meta pode ser aumentada para voltar a faixa a Em andamento.
 
 A duração é extraída dos arquivos no servidor e armazenada em cache. Quando o
 formato não fornece duração reconhecível, a página informa quantas faixas ainda

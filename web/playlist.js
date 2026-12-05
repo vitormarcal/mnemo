@@ -3,6 +3,7 @@
 (() => {
   if (!isPlaylistPage) return;
   const audio = $("playlist-audio");
+  let completedOnly = false;
   let transcriptKey = null,
     transcriptOpen = false;
   let source = "cards";
@@ -137,6 +138,9 @@
     eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
     eyeOff:
       '<path d="m3 3 18 18M10 5c7-1 12 7 12 7a20 20 0 0 1-4 4M6 6a20 20 0 0 0-4 6s4 7 10 7a12 12 0 0 0 5-1m-7-8a3 3 0 0 0 4 4"/>',
+    check:
+      '<circle cx="12" cy="12" r="10" fill="currentColor" stroke="none"/><path d="m7 12 3 3 7-7" stroke="white" stroke-width="2"/>',
+    restart: '<path d="M3 10a9 9 0 1 1 1 8M3 3v7h7"/>',
     close: '<path d="m6 6 12 12M6 18 18 6"/>',
   };
   function icon(name) {
@@ -610,7 +614,7 @@
       selected.plays++;
       if (selected.plays === goal)
         $("playlist-goal-status").textContent =
-          `${selected.question} atingiu a meta de ${goal} escutas e foi para Meta concluída.`;
+          `${selected.question} atingiu a meta de ${goal} escutas e foi para Concluídos.`;
       render();
     }
     savePending();
@@ -769,13 +773,18 @@
     ].slice(0, visibleCount);
     displayed.forEach((track) => {
       const row = element("li", "playlist-track");
+      const completed = track.plays >= goal;
+      row.classList.toggle("is-completed", completed);
       row.dataset.noteId = track.note_id;
       row.dataset.question = track.question;
       const play = element("button", "playlist-track-play");
       play.type = "button";
       play.addEventListener("click", () => {
         if (selected?.note_id === track.note_id && audio.src) toggle();
-        else choose(track, true);
+        else {
+          completedOnly = false;
+          choose(track, true);
+        }
       });
       const info = element("div", "playlist-track-info");
       info.append(
@@ -795,10 +804,28 @@
         );
       progress.append(
         bars,
-        element("small", "", `${track.plays}/${goal} escutas`),
+        element(
+          "small",
+          "",
+          completed
+            ? `Escutas: ${track.plays}`
+            : `${track.plays}/${goal} escutas`,
+        ),
       );
       info.append(progress);
       const controls = element("div", "playlist-track-actions");
+      if (completed) {
+        const restart = element("button", "text-button playlist-track-restart");
+        restart.type = "button";
+        restart.title = "Ouvir do início";
+        restart.setAttribute(
+          "aria-label",
+          `Ouvir do início: ${track.question}`,
+        );
+        restart.append(icon("restart"));
+        restart.addEventListener("click", () => choose(track, true, true));
+        controls.append(restart);
+      }
       if (scopeIsLibrary()) {
         const menu = element("details", "audio-library-menu");
         const trigger = element("summary");
@@ -839,7 +866,9 @@
         "playlist-track-duration",
         track.duration ? clock(track.duration) : "—",
       );
-      row.append(dragHandle(row, track), play, info, length, controls);
+      const handle = dragHandle(row, track);
+      if (completed) handle.replaceChildren(icon("check"));
+      row.append(handle, play, info, length, controls);
       (track.plays >= goal ? completedList : list).append(row);
     });
     const completedCount = completedList.children.length;
@@ -1017,7 +1046,7 @@
       if (token === generation) render();
     }
   }
-  async function choose(track, autoplay) {
+  async function choose(track, autoplay, fromStart = false) {
     release();
     selected = track;
     if (shuffle) shufflePlayed.add(track.note_id);
@@ -1049,7 +1078,9 @@
       audio.onloadedmetadata = () => {
         if (token !== playGeneration) return;
         audio.currentTime =
-          track.position > 0 && track.position < audio.duration - 0.25
+          !fromStart &&
+          track.position > 0 &&
+          track.position < audio.duration - 0.25
             ? track.position
             : 0;
         checkpoint();
@@ -1115,7 +1146,9 @@
   async function advance(direction, autoplay = true, automatic = false) {
     if (!automatic) cancelGap();
     const playNext = automatic ? automaticNext : choose;
-    const allowed = tracks.slice(0, visibleCount);
+    const allowed = tracks
+      .slice(0, visibleCount)
+      .filter((t) => !completedOnly || t.plays >= goal);
     if (!allowed.length) return;
     let index = allowed.findIndex((t) => t.note_id === selected?.note_id);
     if (shuffle && direction > 0) {
@@ -1171,6 +1204,7 @@
     )
       return;
     activeDrag = null;
+    completedOnly = false;
     release();
     controller?.abort();
     controller = new AbortController();
@@ -1281,6 +1315,13 @@
     shufflePlayed.clear();
     if (shuffle && selected && audio.getAttribute("src"))
       shufflePlayed.add(selected.note_id);
+  });
+  $("playlist-play-completed").addEventListener("click", () => {
+    const track = tracks.slice(0, visibleCount).find((t) => t.plays >= goal);
+    if (!track) return;
+    completedOnly = true;
+    shufflePlayed.clear();
+    choose(track, true, true);
   });
   $("playlist-gap").addEventListener("change", () => {
     const value = Number($("playlist-gap").value);

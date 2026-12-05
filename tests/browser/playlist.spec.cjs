@@ -381,7 +381,7 @@ test("finishing the goal moves a track to completed and changing the goal reclas
   await expect(page.locator("#playlist-completed-count")).toHaveText("1");
   await expect(page.locator("#playlist-tracks .playlist-track")).toHaveCount(1);
   await expect(page.locator("#playlist-completed-tracks")).toContainText(
-    "10/10 escutas",
+    "Escutas: 10",
   );
   await page.locator("#playlist-goal").fill("20");
   await page.locator("#playlist-goal").press("Tab");
@@ -394,7 +394,7 @@ test("finishing the goal moves a track to completed and changing the goal reclas
   await page.locator("#playlist-goal").fill("5");
   await page.locator("#playlist-goal").press("Tab");
   await expect(page.locator("#playlist-completed-tracks")).toContainText(
-    "10/5 escutas",
+    "Escutas: 10",
   );
   await page.screenshot({
     path: "/tmp/mnemo-playlist-completed.png",
@@ -969,4 +969,86 @@ test("card transcript follows the selected card and listening settings fit on mo
     path: "/tmp/mnemo-listening-settings-desktop.png",
     fullPage: true,
   });
+});
+
+test("completed listening action plays only loaded completed tracks and fits small screens", async ({
+  page,
+}) => {
+  const { base, headers } = await setup(page, 1.2);
+  await seedPlays(page, base, 10);
+  await page.reload();
+  await expect(
+    page.locator("#playlist-completed-tracks .is-completed"),
+  ).toHaveCount(1);
+  await expect(page.locator("#playlist-completed-tracks")).toContainText(
+    "Escutas: 10",
+  );
+  await page
+    .getByRole("button", { name: "Escutar áudios concluídos", exact: true })
+    .click();
+  await expect
+    .poll(() => page.locator("#playlist-audio").evaluate((a) => !a.paused))
+    .toBe(true);
+  await page.locator("#playlist-completed-tracks .playlist-track-play").click();
+  expect(await page.locator("#playlist-audio").evaluate((a) => a.paused)).toBe(
+    true,
+  );
+  await page.locator("#playlist-play").click();
+  await expect(page.locator("#playlist-playback-status")).toContainText(
+    "Fim da playlist",
+  );
+  await expect
+    .poll(async () => {
+      const data = await (
+        await page.request.get(`${base}/playlist`, { headers })
+      ).json();
+      return data.items.map((t) => t.plays).sort((a, b) => a - b);
+    })
+    .toEqual([0, 11]);
+  await page.setViewportSize({ width: 320, height: 812 });
+  await expect(
+    page.getByRole("button", {
+      name: "Escutar áudios concluídos",
+      exact: true,
+    }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth > innerWidth,
+    ),
+  ).toBe(false);
+  await page.screenshot({
+    path: "/tmp/mnemo-completed-mobile.png",
+    fullPage: true,
+  });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.screenshot({
+    path: "/tmp/mnemo-completed-desktop.png",
+    fullPage: true,
+  });
+});
+
+test("completed restart begins audio again without clearing listening progress", async ({
+  page,
+}) => {
+  const { base } = await setup(page, 8);
+  await seedPlays(page, base, 10);
+  await page.reload();
+  await page.locator("#playlist-completed-tracks .playlist-track-play").click();
+  await expect
+    .poll(() => page.locator("#playlist-audio").evaluate((a) => a.currentTime))
+    .toBeGreaterThan(0.8);
+  await page
+    .getByRole("button", { name: "Ouvir do início: Second audio", exact: true })
+    .click();
+  await expect
+    .poll(() =>
+      page
+        .locator("#playlist-audio")
+        .evaluate((a) => !a.paused && a.currentTime < 0.6),
+    )
+    .toBe(true);
+  await expect(page.locator("#playlist-completed-tracks")).toContainText(
+    "Escutas: 10",
+  );
 });
