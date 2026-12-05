@@ -1393,16 +1393,32 @@ input[type="file"]::file-selector-button {
 /* Quiet navigation and a review-first home. */
 .primary-nav {
   display: flex;
-  gap: 22px;
-  margin-left: 24px;
+  gap: 8px;
+  margin-left: 12px;
 }
 .primary-nav a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  white-space: nowrap;
   color: var(--muted, #7c8491);
   text-decoration: none;
   font-size: 14px;
 }
 .primary-nav a[aria-current="page"] {
   color: var(--green);
+  background: #eaf4ef;
+  font-weight: 500;
+}
+.primary-nav a:hover {
+  background: #f0f5f2;
+}
+.primary-nav a:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
 }
 body:not(.library-page) #new-deck-button,
 body:not(.library-page) #delete-deck-button,
@@ -2678,5 +2694,92 @@ body:not(.library-page) .stat {
   }
   .playlist-list-heading > div {
     flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 700px) {
+  .site-header {
+    height: auto;
+    min-height: 108px;
+    padding: 8px 16px;
+    gap: 4px 12px;
+  }
+  .site-header .brand {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .profile-button {
+    min-height: 44px;
+    padding: 4px 8px;
+  }
+  .primary-nav {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+    margin: 0;
+    flex-basis: 100%;
+  }
+  .primary-nav a {
+    min-height: 44px;
+    padding: 0 4px;
+    font-size: 12px;
+  }
+}
+
+#profile-label {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (min-width: 701px) and (max-width: 1000px) {
+  .site-header {
+    padding: 0 24px;
+    gap: 16px;
+  }
+  .primary-nav {
+    margin-left: 0;
+    gap: 4px;
+  }
+  .primary-nav a {
+    padding: 0 8px;
+    font-size: 13px;
+  }
+  #profile-label {
+    display: none;
+  }
+}
+@media (max-width: 700px) {
+  #library-actions .deck-toolbar {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  #library-actions .deck-toolbar label {
+    width: 100%;
+  }
+  #library-actions .deck-toolbar select {
+    width: 100%;
+    flex: 1 0 100%;
+    min-height: 44px;
+  }
+  #library-actions .deck-toolbar .button {
+    flex: 1 1 auto;
+    min-height: 44px;
+  }
+  #library-actions > .button {
+    width: 100%;
+    min-height: 44px;
+  }
+  .main-actions {
+    flex-wrap: wrap;
+  }
+  .main-actions .button {
+    min-height: 44px;
+  }
+  .statistics-toolbar {
+    flex-wrap: wrap;
+  }
+  .statistics-toolbar select {
+    min-height: 44px;
   }
 }
