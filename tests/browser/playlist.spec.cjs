@@ -1052,3 +1052,57 @@ test("completed restart begins audio again without clearing listening progress",
     "Escutas: 10",
   );
 });
+
+for (const mode of ["all", "shuffle", "one"]) {
+  test(`normal ${mode} repeat stops at the goal without entering completed tracks`, async ({
+    page,
+  }) => {
+    const { base, headers } = await setup(page, 0.6);
+    await seedPlays(page, base, 9, true);
+    await seedPlays(page, base, 1);
+    await page.reload();
+    await page.locator("#playlist-repeat").evaluate((s, mode) => {
+      s.value = mode === "one" ? "one" : "all";
+      s.dispatchEvent(new Event("change", { bubbles: true }));
+    }, mode);
+    if (mode === "shuffle") await page.locator("#playlist-shuffle").click();
+    await page.locator("#playlist-tracks .playlist-track-play").click();
+    await expect(page.locator("#playlist-playback-status")).toContainText(
+      "Fim da playlist",
+    );
+    await page.waitForTimeout(1300);
+    await page.locator("#playlist-play").click();
+    await page.waitForTimeout(800);
+    expect(
+      await page.locator("#playlist-audio").evaluate((a) => a.paused),
+    ).toBe(true);
+    const data = await (
+      await page.request.get(`${base}/playlist`, { headers })
+    ).json();
+    expect(data.items.map((t) => t.plays)).toEqual([10, 10]);
+  });
+}
+
+test("a track reaching its goal does not cause the next unfinished track to be skipped", async ({
+  page,
+}) => {
+  const { base, headers } = await setup(page, 0.6);
+  await seedPlays(page, base, 9, true);
+  await page.reload();
+  await page.locator("#playlist-repeat").evaluate((s) => {
+    s.value = "all";
+    s.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await page.locator("#playlist-tracks .playlist-track-play").first().click();
+  await expect(page.locator("#playlist-playback-status")).toContainText(
+    "Fim da playlist",
+  );
+  await expect
+    .poll(async () => {
+      const data = await (
+        await page.request.get(`${base}/playlist`, { headers })
+      ).json();
+      return data.items.map((t) => t.plays);
+    })
+    .toEqual([10, 10]);
+});

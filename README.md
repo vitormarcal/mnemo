@@ -256,7 +256,11 @@ diminuí-la reclassifica as que já atingiram esse valor. O histórico de escuta
 preservado, e as faixas podem ser reordenadas dentro de cada grupo.
 As faixas concluídas usam fundo verde suave, indicador de conclusão e total de
 escutas. **Escutar áudios concluídos** reproduz somente as concluídas carregadas,
-respeitando pausa, aleatório e repetição. **Ouvir do início** reinicia a faixa sem
+respeitando pausa, aleatório e repetição. A fila normal reproduz somente **Em andamento**,
+inclusive ao repetir ou usar aleatório; atingir a meta retira a faixa da repetição.
+Quando não há mais faixas em andamento carregadas, o player para. Concluídos só
+entram na reprodução por uma escolha explícita da faixa ou do botão da seção.
+**Ouvir do início** reinicia a faixa sem
 apagar as escutas; a meta pode ser aumentada para voltar a faixa a Em andamento.
 
 A duração é extraída dos arquivos no servidor e armazenada em cache. Quando o

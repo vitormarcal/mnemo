@@ -68,6 +68,27 @@
       updatePlayer();
     } else audio.pause();
   }
+  function queueTracks() {
+    return tracks
+      .slice(0, visibleCount)
+      .filter((t) => (completedOnly ? t.plays >= goal : t.plays < goal));
+  }
+  function isQueued(track) {
+    return queueTracks().some(
+      (t) => t.note_id === track.note_id && t.version === track.version,
+    );
+  }
+  function stopQueue() {
+    cancelGap();
+    audio.pause();
+    updatePlayer();
+    notice(
+      "playlist-playback-status",
+      nextOffset !== null
+        ? "Fim dos áudios carregados. Use Carregar mais para continuar."
+        : "Fim da playlist.",
+    );
+  }
   async function automaticNext(track, autoplay = true) {
     if (!autoplay || gapSeconds === 0) {
       await choose(track, autoplay);
@@ -98,11 +119,7 @@
       if (epoch !== gapEpoch || !pendingNext) return;
       const next = pendingNext;
       cancelGap();
-      if (
-        !tracks
-          .slice(0, visibleCount)
-          .some((t) => t.note_id === next.note_id && t.version === next.version)
-      ) {
+      if (!isQueued(next)) {
         updatePlayer();
         notice(
           "playlist-playback-status",
@@ -780,9 +797,10 @@
       const play = element("button", "playlist-track-play");
       play.type = "button";
       play.addEventListener("click", () => {
-        if (selected?.note_id === track.note_id && audio.src) toggle();
+        if (selected?.note_id === track.note_id && audio.src && !audio.ended)
+          toggle();
         else {
-          completedOnly = false;
+          completedOnly = completed;
           choose(track, true);
         }
       });
@@ -823,7 +841,10 @@
           `Ouvir do início: ${track.question}`,
         );
         restart.append(icon("restart"));
-        restart.addEventListener("click", () => choose(track, true, true));
+        restart.addEventListener("click", () => {
+          completedOnly = true;
+          choose(track, true, true);
+        });
         controls.append(restart);
       }
       if (scopeIsLibrary()) {
@@ -1110,12 +1131,7 @@
     if (queuedNext) {
       const next = queuedNext;
       cancelGap();
-      if (
-        tracks
-          .slice(0, visibleCount)
-          .some((t) => t.note_id === next.note_id && t.version === next.version)
-      )
-        await choose(next, true);
+      if (isQueued(next)) await choose(next, true);
       else {
         notice(
           "playlist-playback-status",
@@ -1125,10 +1141,13 @@
       }
       return;
     }
-    if (!selected) selected = tracks[0];
-    if (!selected) return;
-    if (!audio.src) {
-      await choose(selected, true);
+    if (!audio.src || audio.ended) {
+      const next = queueTracks()[0];
+      if (!next) {
+        stopQueue();
+        return;
+      }
+      await choose(next, true, true);
       return;
     }
     if (!audio.paused) audio.pause();
@@ -1146,11 +1165,13 @@
   async function advance(direction, autoplay = true, automatic = false) {
     if (!automatic) cancelGap();
     const playNext = automatic ? automaticNext : choose;
-    const allowed = tracks
-      .slice(0, visibleCount)
-      .filter((t) => !completedOnly || t.plays >= goal);
-    if (!allowed.length) return;
-    let index = allowed.findIndex((t) => t.note_id === selected?.note_id);
+    const loaded = tracks.slice(0, visibleCount);
+    const allowed = queueTracks();
+    if (!allowed.length) {
+      stopQueue();
+      return;
+    }
+    const index = loaded.findIndex((t) => t.note_id === selected?.note_id);
     if (shuffle && direction > 0) {
       let alternatives = allowed.filter(
         (t) => t.note_id !== selected?.note_id && !shufflePlayed.has(t.note_id),
@@ -1169,27 +1190,24 @@
         return;
       }
     } else {
-      index += direction;
-      if (index >= 0 && index < allowed.length) {
-        await playNext(allowed[index], autoplay);
+      const candidates =
+        direction > 0
+          ? loaded.slice(index + 1)
+          : loaded.slice(0, index).reverse();
+      const next = candidates.find(isQueued);
+      if (next) {
+        await playNext(next, autoplay);
         return;
       }
       if ($("playlist-repeat").value === "all") {
         await playNext(
-          allowed[(index + allowed.length) % allowed.length],
+          direction > 0 ? allowed[0] : allowed[allowed.length - 1],
           autoplay,
         );
         return;
       }
     }
-    audio.pause();
-    updatePlayer();
-    notice(
-      "playlist-playback-status",
-      nextOffset !== null
-        ? "Fim dos áudios carregados. Use Carregar mais para continuar."
-        : "Fim da playlist.",
-    );
+    stopQueue();
   }
   function reset() {
     const fresh = {
@@ -1245,7 +1263,8 @@
       Number.isFinite(audio.duration) && covered() >= audio.duration * 0.9,
     );
     const track = selected;
-    if ($("playlist-repeat").value === "one") await automaticNext(track, true);
+    if ($("playlist-repeat").value === "one" && isQueued(track))
+      await automaticNext(track, true);
     else await advance(1, true, true);
   });
   audio.addEventListener("error", () => {

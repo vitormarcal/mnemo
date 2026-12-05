@@ -398,3 +398,52 @@ for (const seconds of [5, 10])
     await page.getByRole("tab", { name: "Cards", exact: true }).click();
     await expect(page.locator("#playlist-gap")).toHaveValue("2");
   });
+
+test("library repeats unfinished audio up to its goal without entering completed audio", async ({
+  page,
+}) => {
+  const { base, headers } = await open(page);
+  await library(page);
+  await add(page, [
+    { name: "Finished.wav", mimeType: "audio/wav", buffer: wav(0.5) },
+    { name: "Practice.wav", mimeType: "audio/wav", buffer: wav(0.6) },
+  ]);
+  const data = await (
+    await page.request.get(`${base}/audio-library`, { headers })
+  ).json();
+  const finished = data.items.find((t) => t.title === "Finished");
+  for (let i = 0; i < 2; i++) {
+    const response = await page.request.post(
+      `${base}/audio-library/${finished.id}/progress`,
+      {
+        headers,
+        data: {
+          version: finished.version,
+          event_id: randomUUID(),
+          position: 0,
+          listened: 0,
+          completed: true,
+        },
+      },
+    );
+    expect(response.ok()).toBe(true);
+  }
+  await page.locator("#playlist-goal").fill("2");
+  await page.locator("#playlist-goal").press("Tab");
+  await expect(
+    page.locator("#playlist-completed-tracks .playlist-track"),
+  ).toHaveCount(1);
+  await page.locator("#playlist-repeat").evaluate((s) => {
+    s.value = "all";
+    s.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await page.locator("#playlist-tracks .playlist-track-play").click();
+  await expect(page.locator("#playlist-playback-status")).toContainText(
+    "Fim da playlist",
+  );
+  await page.waitForTimeout(800);
+  const result = await (
+    await page.request.get(`${base}/audio-library`, { headers })
+  ).json();
+  expect(result.items.map((t) => t.plays)).toEqual([2, 2]);
+});
