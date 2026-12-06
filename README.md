@@ -211,7 +211,7 @@ VISUAL_LIBRARY_TOKEN=TOKEN_DA_APLICACAO_MNEMO
 Cadastre um token de aplicação no Visual Library. A chave fica somente no backend,
 enviada como Bearer em uploads e leituras; não deve ser colocada no frontend.
 O contrato é `POST /api/assets`, com `image`, `source=mnemo`,
-`hiddenFromGallery=false` e referência `audio_story` com perfil/ID da história.
+`hiddenFromGallery=false`, tags `mnemo` e `história` e referência `audio_story` com perfil/ID da história.
 O Mnemo guarda o ID remoto; os bytes novos ficam no Visual Library.
 Áudios, transcrições e descrições continuam no Mnemo.
 

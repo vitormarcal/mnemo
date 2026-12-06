@@ -82,6 +82,7 @@ class VisualLibrary:
         parts = []
         for name, value in {
             "source": "mnemo",
+            "tags": json.dumps(["mnemo", "história"], ensure_ascii=False),
             "hiddenFromGallery": "false",
             "sourceReference": json.dumps(
                 {"entityType": "audio_story", "entityId": entity_id}

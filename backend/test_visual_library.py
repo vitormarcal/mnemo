@@ -77,6 +77,9 @@ class VisualLibraryTests(unittest.TestCase):
         self.assertIn(b"audio_story", body)
         self.assertIn(track["id"].encode(), body)
         self.assertIn(b"mnemo", body)
+        self.assertIn(
+            'name="tags"\r\n\r\n["mnemo", "história"]\r\n'.encode(), body
+        )
         os.environ["VISUAL_LIBRARY_ENABLED"] = "false"
         content = self.call("audio_library_image", audio_id=track["id"])
         self.assertEqual(base64.b64decode(content["data"]), PNG)
