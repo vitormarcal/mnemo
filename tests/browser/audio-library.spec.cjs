@@ -491,3 +491,161 @@ test("story image loads through authenticated proxy and opens at full size", asy
   await page.keyboard.press("Escape");
   await expect(page.locator("#audio-library-image-dialog")).not.toBeVisible();
 });
+
+for (const mobile of [false, true]) {
+  test(`create a card from a story selection ${mobile ? "on mobile" : "on desktop"}`, async ({
+    page,
+  }) => {
+    if (mobile) await page.setViewportSize({ width: 390, height: 844 });
+    const { base, headers } = await open(page);
+    const transcript =
+      "The little fox walked into the forest.\nIt was a beautiful morning.";
+    const upload = await page.request.post(`${base}/audio-library/upload`, {
+      headers,
+      multipart: {
+        audio: { name: "fox.wav", mimeType: "audio/wav", buffer: wav(30) },
+        title: "The little fox",
+        transcript,
+      },
+    });
+    const story = await upload.json();
+    const deck = await page.request
+      .post(`${base}/decks`, {
+        headers,
+        data: { name: "Stories" },
+      })
+      .then((r) => r.json())
+      .then((d) => d.id);
+    await page.reload();
+    await library(page);
+    await page.locator("#playlist-transcript-toggle").click();
+    await page.locator(".playlist-track-play").first().click();
+    await expect
+      .poll(() => page.locator("#playlist-audio").evaluate((a) => !a.paused))
+      .toBe(true);
+    await page.locator("#playlist-audio").evaluate((a) => {
+      a.currentTime = 7;
+    });
+    const select = async (start, end) => {
+      await page.locator("#playlist-transcript-text").evaluate(
+        (element, { start, end }) => {
+          const range = document.createRange();
+          range.setStart(element.firstChild, start);
+          range.setEnd(element.firstChild, end);
+          const selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+        },
+        { start, end },
+      );
+      await expect(page.locator("#transcript-create-card")).toBeVisible();
+    };
+    await select(0, 38);
+    await page.locator("#transcript-create-card").click();
+    await expect(page.locator("#phrase-question")).toHaveValue(
+      "The little fox walked into the forest.",
+    );
+    await expect(page.locator("#phrase-source")).toContainText(
+      "The little fox",
+    );
+    await expect
+      .poll(() => page.locator("#playlist-audio").evaluate((a) => a.paused))
+      .toBe(true);
+    const position = await page
+      .locator("#playlist-audio")
+      .evaluate((a) => a.currentTime);
+    await page
+      .locator("#phrase-answer")
+      .fill("A pequena raposa entrou na floresta.");
+    await page.locator("#generate-audio").uncheck();
+    await page.locator("#phrase-deck").selectOption(deck);
+    const saved = page.waitForResponse(
+      (r) =>
+        r.url().endsWith("/phrases/upload") && r.request().method() === "POST",
+    );
+    await page.locator("#save-phrase").click();
+    const card = await saved.then((r) => r.json());
+    await expect(page.locator("#phrase-dialog")).not.toBeVisible();
+    await expect(page.locator("#transcript-card-success")).toBeVisible();
+    await expect(page.locator("#playlist-transcript-text")).toBeVisible();
+    await expect(page.locator("#playlist-title")).toHaveText("The little fox");
+    expect(
+      await page.locator("#playlist-audio").evaluate((a) => a.currentTime),
+    ).toBeCloseTo(position, 0);
+    expect(card.note.source).toEqual({
+      audio_id: story.id,
+      title: "The little fox",
+    });
+    await page.locator("#transcript-view-card").click();
+    await expect(page.locator("#edit-question")).toHaveValue(
+      "The little fox walked into the forest.",
+    );
+    await expect(page.locator("#edit-source")).toContainText("The little fox");
+    await page.keyboard.press("Escape");
+    await select(39, transcript.length);
+    await page.locator("#transcript-create-card").click();
+    await expect(page.locator("#phrase-deck")).toHaveValue(deck);
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#playlist-transcript-text")).toBeVisible();
+    await page.locator("#transcript-view-card").click();
+    await page.locator("#edit-source a").click();
+    await expect(page.locator("#playlist-title")).toHaveText("The little fox");
+    await expect(page.locator("#playlist-transcript-text")).toBeVisible();
+    await expect
+      .poll(() => page.locator("#playlist-audio").evaluate((a) => a.paused))
+      .toBe(true);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+  });
+}
+
+test("story selections enforce card length and reuse duplicate validation", async ({
+  page,
+}) => {
+  const { base, headers } = await open(page);
+  const sentence = "An existing sentence.";
+  await page.request.post(`${base}/phrases`, {
+    headers,
+    data: { question: sentence, answer: "Uma frase existente." },
+  });
+  await page.request.post(`${base}/audio-library/upload`, {
+    headers,
+    multipart: {
+      audio: { name: "story.wav", mimeType: "audio/wav", buffer: wav(10) },
+      title: "Long story",
+      transcript: sentence + "\n" + "x".repeat(2001),
+    },
+  });
+  await library(page);
+  await page.locator("#playlist-transcript-toggle").click();
+  const select = async (length) => {
+    await page
+      .locator("#playlist-transcript-text")
+      .evaluate((element, length) => {
+        const range = document.createRange();
+        range.setStart(element.firstChild, 0);
+        range.setEnd(element.firstChild, length);
+        window.getSelection().removeAllRanges();
+        window.getSelection().addRange(range);
+      }, length);
+  };
+  await select(2001);
+  await expect(page.locator("#transcript-create-card")).toBeDisabled();
+  await expect(page.locator("#transcript-selection-count")).toHaveText(
+    "Selecione até 2.000 caracteres.",
+  );
+  await select(sentence.length);
+  await expect(page.locator("#transcript-create-card")).toBeEnabled();
+  await page.locator("#transcript-create-card").click();
+  await expect(page.locator("#phrase-question")).toHaveAttribute(
+    "aria-invalid",
+    "true",
+  );
+  await expect(page.locator("#save-phrase")).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#phrase-question")).toHaveValue("");
+  await expect(page.locator("#phrase-source")).toBeHidden();
+});

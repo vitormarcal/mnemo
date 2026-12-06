@@ -6,11 +6,13 @@
   let completedOnly = false;
   let transcriptKey = null,
     transcriptOpen = false;
+  let storyDeepLink = new URLSearchParams(location.search).get("audio");
   let source = "cards";
   try {
     if (localStorage.getItem("mnemo.playlist.source") === "library")
       source = "library";
   } catch {}
+  if (storyDeepLink) source = "library";
   function goalKey() {
     return source === "library"
       ? "mnemo.audio-library.goal"
@@ -760,6 +762,65 @@
       zoomed ? "Ajustar imagem à tela" : "Ver imagem em tamanho original",
     );
   });
+  let selectedExcerpt = null,
+    createdStoryCard = null;
+  function captureExcerpt() {
+    const text = $("playlist-transcript-text");
+    const selection = window.getSelection();
+    if ($("phrase-dialog").open) return;
+    const valid =
+      scopeIsLibrary() &&
+      selected &&
+      transcriptOpen &&
+      selection &&
+      selection.rangeCount &&
+      !selection.isCollapsed &&
+      text.contains(selection.anchorNode) &&
+      text.contains(selection.focusNode);
+    const excerpt = valid ? selection.toString().trim() : "";
+    selectedExcerpt = excerpt
+      ? { text: excerpt, audio_id: selected.note_id, title: selected.question }
+      : null;
+    const actions = $("transcript-card-actions");
+    actions.hidden = !excerpt;
+    $("transcript-create-card").disabled = excerpt.length > 2000;
+    $("transcript-selection-count").textContent =
+      excerpt.length > 2000
+        ? "Selecione até 2.000 caracteres."
+        : `${excerpt.length} caracteres`;
+    if (excerpt) {
+      const rect = selection.getRangeAt(0).getBoundingClientRect();
+      actions.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 300))}px`;
+      actions.style.top = `${Math.max(8, Math.min(rect.bottom + 8, window.innerHeight - 70))}px`;
+    }
+  }
+  document.addEventListener("selectionchange", captureExcerpt);
+  window.addEventListener("scroll", captureExcerpt, { passive: true });
+  window.addEventListener("resize", captureExcerpt);
+  $("transcript-create-card").addEventListener("pointerdown", (event) =>
+    event.preventDefault(),
+  );
+  $("transcript-create-card").addEventListener("click", () => {
+    const excerpt = selectedExcerpt;
+    if (
+      !excerpt ||
+      excerpt.audio_id !== selected?.note_id ||
+      excerpt.text.length > 2000
+    )
+      return;
+    pausePlayback();
+    $("transcript-card-actions").hidden = true;
+    openPhraseFromStory(excerpt);
+  });
+  window.addEventListener("mnemo:story-card-created", (event) => {
+    createdStoryCard = event.detail;
+    $("transcript-card-success").hidden = false;
+    selectedExcerpt = null;
+    window.getSelection()?.removeAllRanges();
+  });
+  $("transcript-view-card").addEventListener("click", () => {
+    if (createdStoryCard) openEdit(createdStoryCard);
+  });
   function updateTranscript() {
     const key = selected
       ? `${context.learner}:${context.source}:${selected.note_id}`
@@ -767,6 +828,10 @@
     if (key !== transcriptKey) {
       transcriptKey = key;
       transcriptOpen = false;
+      selectedExcerpt = null;
+      createdStoryCard = null;
+      $("transcript-card-actions").hidden = true;
+      $("transcript-card-success").hidden = true;
     }
     const text = key
       ? scopeIsLibrary()
@@ -775,7 +840,11 @@
       : "";
     updateScene(scopeIsLibrary() ? selected?.image : "");
     $("playlist-transcript").hidden = !text.trim();
-    $("playlist-transcript-text").textContent = text;
+    if ($("playlist-transcript-text").textContent !== text)
+      $("playlist-transcript-text").textContent = text;
+    $("transcript-card-hint").hidden =
+      !scopeIsLibrary() || !transcriptOpen || !text;
+    if (!transcriptOpen) $("transcript-card-actions").hidden = true;
     $("playlist-transcript-text").hidden = !transcriptOpen;
     $("playlist-transcript-toggle").setAttribute(
       "aria-expanded",
@@ -1307,7 +1376,33 @@
     listened = 0;
     metrics();
     render();
-    page();
+    const scope = { ...context },
+      token = generation;
+    page().then(async () => {
+      if (!storyDeepLink || scope.source !== "library") return;
+      const id = storyDeepLink;
+      storyDeepLink = null;
+      try {
+        const data = await queueRequest(scope, `/${encodeURIComponent(id)}`, {
+          global: true,
+        });
+        if (token !== generation) return;
+        const track = normalizePage(scope, { items: [data] }).items[0];
+        if (!tracks.some((item) => item.note_id === track.note_id))
+          tracks.unshift(track);
+        await choose(track, false);
+        if (token !== generation) return;
+        transcriptOpen = true;
+        render();
+        updateTranscript();
+      } catch {
+        if (token === generation)
+          notice(
+            "playlist-error",
+            "A história de origem não está disponível neste perfil.",
+          );
+      }
+    });
     sync();
   }
   audio.addEventListener("timeupdate", account);
@@ -1361,7 +1456,8 @@
       activeDrag ||
       state.screen !== "dashboard" ||
       $("playlist-page").hidden ||
-      document.querySelector("dialog[open]")
+      document.querySelector("dialog[open]") ||
+      event.target?.closest?.("#playlist-transcript-text")
     )
       return;
     const target = event.target instanceof Element ? event.target : null;

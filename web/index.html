@@ -427,8 +427,28 @@
             </svg>
             <span>Mostrar transcrição</span>
           </button>
+          <p id="transcript-card-hint" class="field-help" hidden>
+            Selecione um trecho para criar um card.
+          </p>
+          <div id="transcript-card-actions" hidden>
+            <span id="transcript-selection-count"></span>
+            <button
+              id="transcript-create-card"
+              type="button"
+              class="button primary"
+            >
+              Criar card
+            </button>
+          </div>
+          <div id="transcript-card-success" role="status" hidden>
+            Card criado.
+            <button id="transcript-view-card" type="button" class="text-button">
+              Ver card
+            </button>
+          </div>
           <div
             id="playlist-transcript-text"
+            tabindex="0"
             class="playlist-transcript-text"
             hidden
           ></div>
@@ -742,6 +762,7 @@
         <div class="answer-space">
           <p id="answer" class="answer" hidden></p>
           <div id="explanation" class="explanation" hidden></div>
+          <p id="study-source" hidden></p>
         </div>
         <div id="study-error" class="notice error" role="alert" hidden></div>
         <button id="reveal-button" class="button primary reveal-button">
@@ -837,6 +858,7 @@
             ×
           </button>
         </div>
+        <p id="phrase-source" class="dialog-description" hidden></p>
         <fieldset id="phrase-fields" class="plain-fields">
           <label for="phrase-deck">Baralho</label
           ><select id="phrase-deck" name="deck_id"></select>
@@ -1101,6 +1123,7 @@
           Ao alterar a frase original, gere um novo áudio após salvar. O
           progresso de estudo é preservado.
         </p>
+        <p id="edit-source" hidden></p>
         <p id="edit-error" class="notice error" role="alert" hidden></p>
         <div class="dialog-actions">
           <button type="button" class="button secondary" id="delete-phrase">

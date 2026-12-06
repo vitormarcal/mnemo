@@ -2946,3 +2946,34 @@ body:not(.library-page) .stat {
   width: 100%;
   resize: vertical;
 }
+
+#transcript-card-actions {
+  position: fixed;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface, #fff);
+  box-shadow: 0 4px 20px #0003;
+}
+#transcript-card-actions[hidden] {
+  display: none;
+}
+#transcript-selection-count {
+  font-size: 12px;
+}
+#transcript-card-success {
+  margin-top: 12px;
+}
+@media (max-width: 700px) {
+  #transcript-card-actions {
+    left: 12px !important;
+    right: 12px;
+    top: auto !important;
+    bottom: max(16px, env(safe-area-inset-bottom));
+    justify-content: space-between;
+  }
+}

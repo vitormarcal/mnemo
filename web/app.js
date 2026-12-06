@@ -256,6 +256,11 @@ function renderLibrary(items) {
       element("p", "phrase-question", content.question),
       element("p", "phrase-answer", content.answer),
     );
+    if (phrase.note.source) {
+      const source = element("p", "field-help");
+      storySourceLink(source, phrase.note.source);
+      text.append(source);
+    }
     const isNew = phrase.card.state === "new";
     const due = new Date(phrase.card.next_review_at) <= new Date();
     let status = "Agendada";
@@ -486,6 +491,10 @@ function renderPrompt() {
   );
   $("answer").textContent = content.answer;
   $("answer").hidden = !state.revealed;
+  storySourceLink(
+    $("study-source"),
+    state.revealed ? phrase.note.source : null,
+  );
   $("explanation").textContent = content.explanation;
   $("explanation").hidden = !state.revealed || !content.explanation;
   $("reveal-button").hidden = state.revealed;
@@ -952,6 +961,37 @@ $("phrase-question").addEventListener("compositionend", () =>
 $("phrase-form").addEventListener("reset", clearPhraseCheck);
 $("phrase-dialog").addEventListener("close", clearPhraseCheck);
 
+let phraseStorySource = null;
+function storySourceLink(container, source) {
+  container.replaceChildren();
+  container.hidden = !source;
+  if (!source) return;
+  const link = element("a", "", source.title);
+  link.href = `/playlist?audio=${encodeURIComponent(source.audio_id)}`;
+  container.append("História de origem: ", link);
+}
+function openPhraseFromStory(story) {
+  $("phrase-form").reset();
+  phraseStorySource = story;
+  openPhraseDialog();
+  $("phrase-question").value = story.text;
+  $("phrase-source").textContent = `História de origem: ${story.title}`;
+  $("phrase-source").hidden = false;
+  try {
+    const deck = localStorage.getItem(`mnemo.story-card.deck.${state.learner}`);
+    if ([...$("phrase-deck").options].some((option) => option.value === deck))
+      $("phrase-deck").value = deck;
+  } catch {}
+  schedulePhraseCheck(0);
+  $("phrase-answer").focus();
+}
+$("phrase-dialog").addEventListener("close", () => {
+  if (phraseStorySource) {
+    $("phrase-form").reset();
+    phraseStorySource = null;
+  }
+  $("phrase-source").hidden = true;
+});
 function openPhraseDialog() {
   if (state.data) renderDecks(state.data.decks);
   notice("form-error", "");
@@ -992,7 +1032,9 @@ for (const dialog of document.querySelectorAll("dialog"))
 $("phrase-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   if ($("save-phrase").disabled) return;
+  const story = phraseStorySource;
   const values = new FormData(event.currentTarget);
+  if (story) values.set("source_audio_id", story.audio_id);
   const question = values.get("question").trim();
   const answer = values.get("answer").trim();
   if (!question || !answer) {
@@ -1013,7 +1055,7 @@ $("phrase-form").addEventListener("submit", async (event) => {
   try {
     values.set("question", question);
     values.set("answer", answer);
-    await request("/phrases/upload", {
+    const created = await request("/phrases/upload", {
       method: "POST",
       body: values,
       timeout: 60000,
@@ -1023,6 +1065,19 @@ $("phrase-form").addEventListener("submit", async (event) => {
     clearPhraseCheck();
     clearEditorAudio();
     added = true;
+    if (story) {
+      try {
+        localStorage.setItem(
+          `mnemo.story-card.deck.${state.learner}`,
+          values.get("deck_id"),
+        );
+      } catch {}
+      $("phrase-dialog").close();
+      window.dispatchEvent(
+        new CustomEvent("mnemo:story-card-created", { detail: created }),
+      );
+      return;
+    }
     await loadDashboard();
     const chosenDeck = values.get("deck_id");
     if (

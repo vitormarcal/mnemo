@@ -137,6 +137,9 @@ class Profile:
                 rating TEXT NOT NULL, interval_seconds INTEGER NOT NULL,
                 response TEXT
             );
+            CREATE TABLE IF NOT EXISTS phrase_sources (
+                note_id INTEGER PRIMARY KEY, audio_id TEXT NOT NULL, title TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS speech_settings (
                 deck_id INTEGER PRIMARY KEY, voice TEXT NOT NULL, rate INTEGER NOT NULL
             );
@@ -398,6 +401,7 @@ class Profile:
         note = self.checked_note(note_id, expected_revision)
         ids = note.card_ids()
         self.col.remove_notes([note.id])
+        self.meta.execute("DELETE FROM phrase_sources WHERE note_id=?", (note.id,))
         for cid in ids:
             self.meta.execute("DELETE FROM previews WHERE card_id=?", (cid,))
         self.library = PhraseLibrary(self.col, self.model)
@@ -418,7 +422,11 @@ class Profile:
     def note_data(self, note):
         audio = self.audio_name(note)
         answer, explanation = read_answer(self.col, note["Answer"])
+        source = self.meta.execute(
+            "SELECT audio_id,title FROM phrase_sources WHERE note_id=?", (note.id,)
+        ).fetchone()
         return {
+            "source": dict(source) if source else None,
             "id": str(note.id),
             "content": {
                 "question": field_text(self.col, note["Question"]),
@@ -523,11 +531,19 @@ class Profile:
         }
 
     def prepare_phrase(
-        self, question, answer, deck_id=None, external_id=None, explanation=None
+        self,
+        question,
+        answer,
+        deck_id=None,
+        external_id=None,
+        explanation=None,
+        source_audio_id=None,
     ):
         question = valid_text(question, "question", 2000, multiline=True)
         answer = valid_text(answer, "answer", 2000, multiline=True)
         explanation = valid_explanation(explanation)
+        if source_audio_id is not None:
+            self.audio_library.item(source_audio_id)
         if self.check_phrase(question)["exists"]:
             # Check all decks before writing either a note or a media file.
             raise Error(
@@ -556,9 +572,10 @@ class Profile:
         audio=None,
         external_id=None,
         explanation=None,
+        source_audio_id=None,
     ):
         prepared = self.prepare_phrase(
-            question, answer, deck_id, external_id, explanation
+            question, answer, deck_id, external_id, explanation, source_audio_id
         )
         question, answer, external_id = (
             prepared["question"],
@@ -582,6 +599,12 @@ class Profile:
             note["Audio"] = f"[sound:{filename}]" if filename else ""
             self.col.add_note(note, did)
             self.library.added(note)
+            if source_audio_id is not None:
+                title = self.audio_library.item(source_audio_id)["title"]
+                self.meta.execute(
+                    "INSERT INTO phrase_sources(note_id,audio_id,title) VALUES(?,?,?)",
+                    (note.id, source_audio_id, title),
+                )
         except Exception:
             if filename:
                 self.col.media.trash_files([filename])
@@ -1002,6 +1025,10 @@ class Profile:
             return self.audio_library.progress(**args)
         if operation == "audio_library_upload":
             return self.audio_library.upload(**args)
+        if operation == "audio_library_item":
+            return self.audio_library.public_track(
+                self.audio_library.track(self.audio_library.item(args["audio_id"]))
+            )
         if operation == "audio_library_image":
             return self.audio_library.image(args["audio_id"])
         if operation == "audio_library_audio":

@@ -36,7 +36,14 @@ pub struct Content {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct StorySource {
+    pub audio_id: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct Note {
+    pub source: Option<StorySource>,
     pub revision: String,
     pub id: String,
     pub content: Content,
@@ -129,6 +136,7 @@ pub struct ReviewInput {
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewPhrase {
+    pub source_audio_id: Option<String>,
     pub explanation: Option<String>,
     pub speech: Option<SpeechSettings>,
     pub question: String,

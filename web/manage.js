@@ -11,6 +11,7 @@ function managementCanClose(id) {
 }
 function openEdit(phrase) {
   editingPhrase = phrase;
+  storySourceLink($("edit-source"), phrase.note.source);
   $("edit-question").value = phrase.note.content.question;
   $("edit-answer").value = phrase.note.content.answer;
   $("edit-explanation").value = phrase.note.content.explanation || "";

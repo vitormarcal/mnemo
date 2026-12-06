@@ -254,6 +254,23 @@ pub async fn upload(
     let result: AudioTrack=state.engine.call("audio_library_upload",Some(&learner),json!({"path":temporary.path(),"content_type":mime,"title":title,"description":description,"transcript":transcript,"image":image})).await?;
     Ok((StatusCode::CREATED, Json(result)))
 }
+#[utoipa::path(get,path="/v1/learners/{learner}/audio-library/{id}",params(("learner"=String,Path),("id"=String,Path)),responses((status=200,body=AudioTrack),(status=404,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+pub async fn item(
+    State(state): State<AppState>,
+    ApiPath((learner, id)): ApiPath<(String, String)>,
+) -> Result<Json<AudioTrack>, ApiError> {
+    Ok(Json(
+        state
+            .engine
+            .call(
+                "audio_library_item",
+                Some(&learner),
+                json!({"audio_id": id}),
+            )
+            .await?,
+    ))
+}
+
 pub async fn image(
     State(state): State<AppState>,
     ApiPath((learner, id)): ApiPath<(String, String)>,

@@ -55,7 +55,9 @@ pub fn routes() -> Router<AppState> {
         )
         .route(
             "/learners/{learner}/audio-library/{id}",
-            axum::routing::patch(crate::audio_library::update).delete(crate::audio_library::delete),
+            get(crate::audio_library::item)
+                .patch(crate::audio_library::update)
+                .delete(crate::audio_library::delete),
         )
         .route(
             "/learners/{learner}/audio-library/{id}/image",
@@ -349,6 +351,8 @@ pub async fn check_phrase(
 #[derive(utoipa::ToSchema)]
 #[allow(dead_code)]
 pub struct MultipartPhrase {
+    /// Optional source story from this learner's audio library.
+    source_audio_id: Option<String>,
     explanation: Option<String>,
     question: String,
     answer: String,
@@ -416,6 +420,7 @@ pub async fn upload_phrase(
                 );
             }
         } else if [
+            "source_audio_id",
             "question",
             "answer",
             "explanation",

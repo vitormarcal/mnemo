@@ -61,6 +61,38 @@ class AudioLibraryTests(unittest.TestCase):
         with self.assertRaises(Error):
             image_data("data:image/jpeg;base64," + base64.b64encode(data).decode())
 
+    def test_card_from_story_preserves_source_and_normal_card_has_none(self):
+        story = self.upload()
+        card = self.call(
+            "create_phrase",
+            question="A sentence.",
+            answer="Uma frase.",
+            source_audio_id=story["id"],
+        )
+        self.assertEqual(
+            card["note"]["source"], {"audio_id": story["id"], "title": "Story"}
+        )
+        self.assertEqual(
+            self.call("list_phrases")["items"][0]["note"]["source"],
+            card["note"]["source"],
+        )
+        self.call("audio_library_delete", audio_id=story["id"], confirm=True)
+        self.assertEqual(
+            self.call("list_phrases")["items"][0]["note"]["source"]["title"], "Story"
+        )
+        ordinary = self.call("create_phrase", question="Ordinary.", answer="Comum.")
+        self.assertIsNone(ordinary["note"]["source"])
+
+    def test_card_from_missing_story_is_rejected_before_creation(self):
+        with self.assertRaises(Error):
+            self.call(
+                "create_phrase",
+                question="Missing.",
+                answer="Ausente.",
+                source_audio_id="0" * 32,
+            )
+        self.assertEqual(self.call("dashboard")["phrases"], 0)
+
     def test_invalid_image_does_not_create_audio(self):
         with self.assertRaises(Error):
             self.upload(image="data:image/png;base64,bm90IGFuIGltYWdl")

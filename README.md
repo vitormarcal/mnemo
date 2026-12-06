@@ -179,6 +179,28 @@ Editar os detalhes preserva as escutas. Arquivos idênticos são detectados por
 SHA-256 e não são adicionados duas vezes ao mesmo perfil. Há estados individuais
 para envios em lote: arquivos já enviados não são reenviados ao tentar novamente.
 
+### Criar cards a partir da transcrição
+
+Na biblioteca de áudios, abra a transcrição e selecione um trecho de até
+2.000 caracteres. O botão **Criar card** abre o formulário existente com a
+frente preenchida. No celular, a ação aparece no rodapé; a seleção e a cópia
+nativas continuam disponíveis.
+
+Preencha a tradução ou resposta, escolha o baralho e configure o áudio se
+desejar. A história pausa ao abrir o formulário e permanece na mesma posição.
+Salvar fecha o formulário e mostra **Card criado · Ver card**, sem sair da
+história. O último baralho usado nesse fluxo é lembrado por perfil.
+A validação de duplicatas é a mesma da criação normal.
+
+O card guarda `source.audio_id` e `source.title` em metadados locais,
+separados do conteúdo do Anki. A origem aparece na biblioteca de cards,
+na edição e após revelar a resposta na revisão, com link para a história.
+O backup completo preserva o vínculo; a exportação Anki `.colpkg` não inclui
+esse metadado. Excluir a história preserva o card e o título de origem.
+
+Na API de criação JSON ou multipart, `source_audio_id` é opcional e deve
+identificar uma história existente no mesmo perfil.
+
 ### Armazenamento da biblioteca
 
 Os **binários ficam no sistema de arquivos, não no SQLite**:
