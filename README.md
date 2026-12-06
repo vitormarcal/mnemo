@@ -255,7 +255,7 @@ Os endpoints de biblioteca são autenticados e isolados por perfil:
   `limit` e `exclude_audio_ids`.
 - `POST /v1/learners/{learner}/audio-library/upload`: multipart com `audio`,
   `title`, `description`, `transcript` e `image` opcionais, limite de 100 MiB por áudio.
-  A imagem é uma data URL PNG/JPEG/WebP de até 512 KiB.
+  A imagem é uma data URL PNG/JPEG/WebP de até 5 MiB.
 - `PATCH /v1/learners/{learner}/audio-library`: organiza a fila com `action`,
   `audio_id` e `before_audio_id`/`after_audio_id` quando aplicável.
 - `PATCH /v1/learners/{learner}/audio-library/{id}`: altera título, descrição e

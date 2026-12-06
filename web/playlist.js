@@ -1635,8 +1635,8 @@
           form.append("transcript", $("audio-library-upload-transcript").value);
           const image = $("audio-library-upload-image").files[0];
           if (image) {
-            if (image.size > 512 * 1024)
-              throw new Error("A imagem deve ter no máximo 512 KB.");
+            if (image.size > 5 * 1024 * 1024)
+              throw new Error("A imagem deve ter no máximo 5 MB.");
             const data = await new Promise((resolve, reject) => {
               const reader = new FileReader();
               reader.onload = () => resolve(reader.result);

@@ -50,6 +50,17 @@ class AudioLibraryTests(unittest.TestCase):
         edited = self.call("audio_library_update", audio_id=track["id"], title="Edited")
         self.assertEqual(edited["image"], image)
 
+    def test_image_size_limit_is_five_mib(self):
+        from backend.audio_library import image_data
+
+        for size in (600 * 1024, 5 * 1024 * 1024):
+            data = b"\xff\xd8\xff" + b"x" * (size - 3)
+            image = "data:image/jpeg;base64," + base64.b64encode(data).decode()
+            self.assertEqual(image_data(image), image)
+        data = b"\xff\xd8\xff" + b"x" * (5 * 1024 * 1024 - 2)
+        with self.assertRaises(Error):
+            image_data("data:image/jpeg;base64," + base64.b64encode(data).decode())
+
     def test_invalid_image_does_not_create_audio(self):
         with self.assertRaises(Error):
             self.upload(image="data:image/png;base64,bm90IGFuIGltYWdl")

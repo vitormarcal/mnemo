@@ -47,8 +47,8 @@ def text(value, maximum, required=False):
 
 
 def image_data(value):
-    if not isinstance(value, str) or len(value) > 700000:
-        raise Error(422, "validation_error", "Image must not exceed 512 KiB")
+    if not isinstance(value, str) or len(value) > 7_000_000:
+        raise Error(422, "validation_error", "Image must not exceed 5 MiB")
     if not value:
         return ""
     match = re.fullmatch(r"data:image/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)", value)
@@ -63,8 +63,8 @@ def image_data(value):
         "jpeg": data.startswith(b"\xff\xd8\xff"),
         "webp": data.startswith(b"RIFF") and data[8:12] == b"WEBP",
     }
-    if len(data) > 512 * 1024 or not valid[match[1]]:
-        raise Error(422, "validation_error", "Invalid image or image exceeds 512 KiB")
+    if len(data) > 5 * 1024 * 1024 or not valid[match[1]]:
+        raise Error(422, "validation_error", "Invalid image or image exceeds 5 MiB")
     return value
 
 

@@ -14,7 +14,7 @@ if __package__:
 else:
     from errors import Error
 
-MAX_IMAGE = 512 * 1024
+MAX_IMAGE = 5 * 1024 * 1024
 PREFIX = "visual-library:"
 
 

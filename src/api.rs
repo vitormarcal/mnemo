@@ -50,7 +50,7 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/learners/{learner}/audio-library/upload",
             post(crate::audio_library::upload).layer(DefaultBodyLimit::max(
-                crate::audio_library::MAX_UPLOAD + 1600000,
+                crate::audio_library::MAX_UPLOAD + 8_000_000,
             )),
         )
         .route(

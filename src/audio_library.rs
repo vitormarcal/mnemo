@@ -215,7 +215,7 @@ pub async fn upload(
                 {
                     let maximum = match name.as_str() {
                         "transcript" => 800000,
-                        "image" => 700000,
+                        "image" => 7_000_000,
                         _ => 4000,
                     };
                     if bytes.len() + chunk.len() > maximum {
