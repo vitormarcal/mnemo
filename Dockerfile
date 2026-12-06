@@ -72,7 +72,7 @@ FROM python-base AS runtime
 WORKDIR /app
 COPY --from=python-dependencies /app/.venv /app/.venv
 COPY --from=rust-build /out/mnemo /usr/local/bin/mnemo
-COPY backend/__init__.py backend/content.py backend/library.py backend/playlist.py backend/audio_library.py backend/worker.py backend/backups.py backend/errors.py backend/transfers.py backend/scheduler.py backend/speech.py /app/backend/
+COPY backend/__init__.py backend/content.py backend/library.py backend/playlist.py backend/audio_library.py backend/visual_library.py backend/worker.py backend/backups.py backend/errors.py backend/transfers.py backend/scheduler.py backend/speech.py /app/backend/
 RUN groupadd --gid 10001 mnemo \
     && useradd --uid 10001 --gid mnemo --create-home mnemo \
     && mkdir -p /data /backups \
