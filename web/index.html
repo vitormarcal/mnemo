@@ -364,6 +364,51 @@
           </div>
           <audio id="playlist-audio" preload="metadata"></audio>
         </section>
+        <figure id="audio-library-scene" hidden>
+          <figcaption>Imagem da história</figcaption>
+          <p id="audio-library-image-status" role="status"></p>
+          <button
+            id="audio-library-image-retry"
+            type="button"
+            class="text-button"
+          >
+            Recarregar imagem
+          </button>
+          <button
+            id="audio-library-image-open"
+            type="button"
+            aria-label="Ampliar imagem da história"
+          >
+            <img id="audio-library-cover" alt="Imagem da história" />
+            <span>Ampliar imagem</span>
+          </button>
+        </figure>
+        <dialog
+          id="audio-library-image-dialog"
+          aria-labelledby="audio-library-image-heading"
+        >
+          <div class="audio-library-image-toolbar">
+            <h2 id="audio-library-image-heading">Imagem da história</h2>
+            <button id="audio-library-image-close" type="button">Fechar</button>
+          </div>
+          <p>
+            Clique na imagem para alternar entre ajustar à tela e tamanho
+            original.
+          </p>
+          <div class="audio-library-image-viewport">
+            <button
+              id="audio-library-image-zoom"
+              type="button"
+              aria-label="Ver imagem em tamanho original"
+              aria-pressed="false"
+            >
+              <img
+                id="audio-library-image-full"
+                alt="Imagem da história ampliada"
+              />
+            </button>
+          </div>
+        </dialog>
         <section
           id="playlist-transcript"
           class="playlist-transcript"
@@ -519,6 +564,29 @@
           maxlength="1000"
           placeholder="Ex.: História curta · Inglês"
         />
+        <label for="audio-library-upload-transcript"
+          >Transcrição <span class="optional">opcional</span></label
+        >
+        <textarea
+          id="audio-library-upload-transcript"
+          maxlength="200000"
+          rows="6"
+        ></textarea>
+        <label for="audio-library-upload-image"
+          >Imagem
+          <span class="optional"
+            >opcional · PNG, JPEG ou WebP, até 512 KB</span
+          ></label
+        >
+        <input
+          id="audio-library-upload-image"
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+        />
+        <p class="dialog-description">
+          Ao selecionar vários áudios, a descrição, a transcrição e a imagem
+          serão aplicadas a todos.
+        </p>
         <p
           id="audio-library-upload-error"
           class="notice error"

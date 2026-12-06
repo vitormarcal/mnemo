@@ -15,6 +15,9 @@ services:
       MNEMO_PYTHON: /app/.venv/bin/python
       # Docker forwards loopback-published requests through its bridge network.
       MNEMO_WEB_ALLOW_NON_LOOPBACK: "true"
+      VISUAL_LIBRARY_ENABLED: ${VISUAL_LIBRARY_ENABLED:-false}
+      VISUAL_LIBRARY_BASE_URL: ${VISUAL_LIBRARY_BASE_URL:-http://visuallibrary:3000}
+      VISUAL_LIBRARY_TOKEN: ${VISUAL_LIBRARY_TOKEN:-}
       RUST_LOG: mnemo=debug,tower_http=info
       TZ: ${TZ:-America/Sao_Paulo}
     ports:

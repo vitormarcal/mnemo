@@ -50,12 +50,16 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/learners/{learner}/audio-library/upload",
             post(crate::audio_library::upload).layer(DefaultBodyLimit::max(
-                crate::audio_library::MAX_UPLOAD + 65536,
+                crate::audio_library::MAX_UPLOAD + 1600000,
             )),
         )
         .route(
             "/learners/{learner}/audio-library/{id}",
             axum::routing::patch(crate::audio_library::update).delete(crate::audio_library::delete),
+        )
+        .route(
+            "/learners/{learner}/audio-library/{id}/image",
+            get(crate::audio_library::image),
         )
         .route(
             "/learners/{learner}/audio-library/{id}/audio",

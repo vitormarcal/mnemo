@@ -20,7 +20,7 @@ class AudioLibraryTests(unittest.TestCase):
     def call(self, operation, **args):
         return self.backend.call(operation, "listener", args)
 
-    def upload(self, title="Story", seconds=1):
+    def upload(self, title="Story", seconds=1, **details):
         file = Path(self.root.name) / "upload.wav"
         file.write_bytes(base64.b64decode(wav_audio(seconds)["data"]))
         return self.call(
@@ -29,7 +29,31 @@ class AudioLibraryTests(unittest.TestCase):
             content_type="audio/wav",
             title=title,
             description="Short story · English",
+            **details,
         )
+
+    def test_upload_preserves_transcript_and_optional_image(self):
+        image = (
+            "data:image/png;base64,"
+            + base64.b64encode(
+                base64.b64decode(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXioAAAAASUVORK5CYII="
+                )
+            ).decode()
+        )
+        track = self.upload(transcript="First line\r\nSecond line", image=image)
+        self.assertEqual(track["transcript"], "First line\nSecond line")
+        self.assertEqual(track["image"], image)
+        saved = self.call("audio_library")["items"][0]
+        self.assertEqual(saved["image"], image)
+        self.assertEqual(saved["transcript"], track["transcript"])
+        edited = self.call("audio_library_update", audio_id=track["id"], title="Edited")
+        self.assertEqual(edited["image"], image)
+
+    def test_invalid_image_does_not_create_audio(self):
+        with self.assertRaises(Error):
+            self.upload(image="data:image/png;base64,bm90IGFuIGltYWdl")
+        self.assertEqual(self.call("audio_library")["total"], 0)
 
     def test_files_are_outside_database_and_never_create_cards(self):
         track = self.upload()

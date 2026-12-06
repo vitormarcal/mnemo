@@ -1002,6 +1002,8 @@ class Profile:
             return self.audio_library.progress(**args)
         if operation == "audio_library_upload":
             return self.audio_library.upload(**args)
+        if operation == "audio_library_image":
+            return self.audio_library.image(args["audio_id"])
         if operation == "audio_library_audio":
             return self.audio_library.file(args["audio_id"])
         if operation == "audio_library_update":

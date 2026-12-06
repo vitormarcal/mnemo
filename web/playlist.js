@@ -696,6 +696,70 @@
     coverage = [];
     checkpoint();
   }
+  let sceneKey = null,
+    sceneUrl = null;
+  async function updateScene(image) {
+    const key = image
+      ? `${context.learner}:${selected.note_id}:${image}`
+      : null;
+    if (sceneKey === key) return;
+    sceneKey = key;
+    if (sceneUrl) URL.revokeObjectURL(sceneUrl);
+    sceneUrl = null;
+    const cover = $("audio-library-cover");
+    const open = $("audio-library-image-open");
+    cover.removeAttribute("src");
+    open.disabled = true;
+    $("audio-library-scene").hidden = !image;
+    $("audio-library-image-status").textContent = "";
+    if (!image) return;
+    if (!image.startsWith("visual-library:")) {
+      cover.src = image;
+      open.disabled = false;
+      return;
+    }
+    $("audio-library-image-status").textContent = "Carregando imagem…";
+    try {
+      const blob = await request(api(context, `/${selected.note_id}/image`), {
+        raw: true,
+        global: true,
+      });
+      if (sceneKey !== key) return;
+      sceneUrl = URL.createObjectURL(blob);
+      cover.src = sceneUrl;
+      open.disabled = false;
+      $("audio-library-image-status").textContent = "";
+    } catch {
+      if (sceneKey !== key) return;
+      $("audio-library-image-status").textContent =
+        "Imagem indisponível. Tente carregar novamente.";
+    }
+  }
+  $("audio-library-image-retry").addEventListener("click", () => {
+    sceneKey = null;
+    updateScene(scopeIsLibrary() ? selected?.image : "");
+  });
+  $("audio-library-image-open").addEventListener("click", () => {
+    $("audio-library-image-full").src = $("audio-library-cover").src;
+    $("audio-library-image-zoom").setAttribute("aria-pressed", "false");
+    $("audio-library-image-zoom").setAttribute(
+      "aria-label",
+      "Ver imagem em tamanho original",
+    );
+    $("audio-library-image-dialog").showModal();
+  });
+  $("audio-library-image-close").addEventListener("click", () =>
+    $("audio-library-image-dialog").close(),
+  );
+  $("audio-library-image-zoom").addEventListener("click", () => {
+    const button = $("audio-library-image-zoom");
+    const zoomed = button.getAttribute("aria-pressed") !== "true";
+    button.setAttribute("aria-pressed", String(zoomed));
+    button.setAttribute(
+      "aria-label",
+      zoomed ? "Ajustar imagem à tela" : "Ver imagem em tamanho original",
+    );
+  });
   function updateTranscript() {
     const key = selected
       ? `${context.learner}:${context.source}:${selected.note_id}`
@@ -709,6 +773,7 @@
         ? selected.transcript || ""
         : [selected.question, selected.answer].filter(Boolean).join("\n\n")
       : "";
+    updateScene(scopeIsLibrary() ? selected?.image : "");
     $("playlist-transcript").hidden = !text.trim();
     $("playlist-transcript-text").textContent = text;
     $("playlist-transcript-text").hidden = !transcriptOpen;
@@ -1539,6 +1604,8 @@
       "audio-library-files",
       "audio-library-upload-title",
       "audio-library-upload-description",
+      "audio-library-upload-transcript",
+      "audio-library-upload-image",
     ])
       $(id).disabled = true;
     notice("audio-library-upload-error", "");
@@ -1565,6 +1632,20 @@
             "description",
             $("audio-library-upload-description").value,
           );
+          form.append("transcript", $("audio-library-upload-transcript").value);
+          const image = $("audio-library-upload-image").files[0];
+          if (image) {
+            if (image.size > 512 * 1024)
+              throw new Error("A imagem deve ter no máximo 512 KB.");
+            const data = await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(reader.result);
+              reader.onerror = () =>
+                reject(new Error("Não foi possível ler a imagem."));
+              reader.readAsDataURL(image);
+            });
+            form.append("image", data);
+          }
           await queueRequest(scope, "/upload", {
             method: "POST",
             body: form,
@@ -1609,6 +1690,8 @@
         "audio-library-files",
         "audio-library-upload-title",
         "audio-library-upload-description",
+        "audio-library-upload-transcript",
+        "audio-library-upload-image",
       ])
         $(id).disabled = false;
     }

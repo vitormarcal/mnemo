@@ -20,6 +20,7 @@ pub const MAX_UPLOAD: usize = 100 * 1024 * 1024;
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct AudioTrack {
     pub transcript: String,
+    pub image: String,
     pub id: String,
     pub title: String,
     pub description: String,
@@ -82,6 +83,8 @@ pub struct AudioUpload {
     audio: String,
     title: Option<String>,
     description: Option<String>,
+    transcript: Option<String>,
+    image: Option<String>,
 }
 fn limit(value: Option<u32>) -> Result<u32, ApiError> {
     let value = value.unwrap_or(10);
@@ -169,6 +172,8 @@ pub async fn upload(
     let mut filename = String::new();
     let mut title = None;
     let mut description = String::new();
+    let mut transcript = String::new();
+    let mut image = String::new();
     let mut seen = std::collections::HashSet::new();
     while let Some(mut field) = multipart
         .next_field()
@@ -201,14 +206,19 @@ pub async fn upload(
                     output.write_all(&chunk).await.map_err(ApiError::internal)?;
                 }
             }
-            "title" | "description" => {
+            "title" | "description" | "transcript" | "image" => {
                 let mut bytes = Vec::new();
                 while let Some(chunk) = field
                     .chunk()
                     .await
                     .map_err(|e| ApiError::new(e.status(), "invalid_multipart", e.body_text()))?
                 {
-                    if bytes.len() + chunk.len() > 4000 {
+                    let maximum = match name.as_str() {
+                        "transcript" => 800000,
+                        "image" => 700000,
+                        _ => 4000,
+                    };
+                    if bytes.len() + chunk.len() > maximum {
                         return Err(ApiError::validation("Audio details too long"));
                     }
                     bytes.extend_from_slice(&chunk);
@@ -217,6 +227,10 @@ pub async fn upload(
                     .map_err(|_| ApiError::validation("Invalid audio details"))?;
                 if name == "title" {
                     title = Some(value);
+                } else if name == "transcript" {
+                    transcript = value;
+                } else if name == "image" {
+                    image = value;
                 } else {
                     description = value;
                 }
@@ -237,8 +251,40 @@ pub async fn upload(
     let title = title
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| default_title.chars().take(200).collect());
-    let result: AudioTrack=state.engine.call("audio_library_upload",Some(&learner),json!({"path":temporary.path(),"content_type":mime,"title":title,"description":description})).await?;
+    let result: AudioTrack=state.engine.call("audio_library_upload",Some(&learner),json!({"path":temporary.path(),"content_type":mime,"title":title,"description":description,"transcript":transcript,"image":image})).await?;
     Ok((StatusCode::CREATED, Json(result)))
+}
+pub async fn image(
+    State(state): State<AppState>,
+    ApiPath((learner, id)): ApiPath<(String, String)>,
+) -> Result<Response, ApiError> {
+    use base64::Engine as _;
+    let data: Value = state
+        .engine
+        .call(
+            "audio_library_image",
+            Some(&learner),
+            json!({"audio_id": id}),
+        )
+        .await?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(
+            data["data"]
+                .as_str()
+                .ok_or_else(|| ApiError::internal("Missing image"))?,
+        )
+        .map_err(ApiError::internal)?;
+    Response::builder()
+        .header(
+            "content-type",
+            data["content_type"]
+                .as_str()
+                .unwrap_or("application/octet-stream"),
+        )
+        .header("cache-control", "private, no-store")
+        .header("x-content-type-options", "nosniff")
+        .body(Body::from(bytes))
+        .map_err(ApiError::internal)
 }
 #[utoipa::path(get,path="/v1/learners/{learner}/audio-library/{id}/audio",params(("learner"=String,Path),("id"=String,Path)),responses((status=200,description="Audio stream"),(status=206,description="Audio range"),(status=401,body=crate::error::ErrorBody),(status=404,body=crate::error::ErrorBody)),security(("bearer"=[])))]
 pub async fn file(

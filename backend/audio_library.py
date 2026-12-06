@@ -1,5 +1,7 @@
 """Independent audio files and listening queues; never creates Anki notes."""
 
+import base64
+import binascii
 import hashlib
 import math
 import os
@@ -14,9 +16,11 @@ import mutagen
 if __package__:
     from .errors import Error
     from .playlist import Playlist
+    from .visual_library import PREFIX, VisualLibrary
 else:
     from errors import Error
     from playlist import Playlist
+    from visual_library import PREFIX, VisualLibrary
 
 MAX_UPLOAD = 100 * 1024 * 1024
 TYPES = {
@@ -42,6 +46,28 @@ def text(value, maximum, required=False):
     return value
 
 
+def image_data(value):
+    if not isinstance(value, str) or len(value) > 700000:
+        raise Error(422, "validation_error", "Image must not exceed 512 KiB")
+    if not value:
+        return ""
+    match = re.fullmatch(r"data:image/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)", value)
+    if not match:
+        raise Error(422, "validation_error", "Use a PNG, JPEG or WebP image")
+    try:
+        data = base64.b64decode(match[2], validate=True)
+    except binascii.Error as error:
+        raise Error(422, "validation_error", "Invalid image") from error
+    valid = {
+        "png": data.startswith(b"\x89PNG\r\n\x1a\n"),
+        "jpeg": data.startswith(b"\xff\xd8\xff"),
+        "webp": data.startswith(b"RIFF") and data[8:12] == b"WEBP",
+    }
+    if len(data) > 512 * 1024 or not valid[match[1]]:
+        raise Error(422, "validation_error", "Invalid image or image exceeds 512 KiB")
+    return value
+
+
 class AudioLibrary(Playlist):
     def __init__(self, profile, folder):
         super().__init__(profile, "audio_library")
@@ -59,6 +85,11 @@ class AudioLibrary(Playlist):
         if "transcript" not in columns:
             self.db.execute(
                 "ALTER TABLE audio_library_items ADD COLUMN transcript TEXT NOT NULL DEFAULT ''"
+            )
+
+        if "image" not in columns:
+            self.db.execute(
+                "ALTER TABLE audio_library_items ADD COLUMN image TEXT NOT NULL DEFAULT ''"
             )
 
     def item(self, audio_id):
@@ -100,8 +131,21 @@ class AudioLibrary(Playlist):
             "size": row["size"],
         }
 
-    def upload(self, path, content_type, title, description=""):
+    def image(self, audio_id):
+        reference = self.item(audio_id)["image"]
+        if reference.startswith(PREFIX):
+            return VisualLibrary().content(reference)
+        if reference:
+            header, data = reference.split(";base64,", 1)
+            return {"data": data, "content_type": header.removeprefix("data:")}
+        raise Error(404, "not_found", "Image not found")
+
+    def upload(
+        self, path, content_type, title, description="", transcript="", image=""
+    ):
         title, description = text(title, 200, True), text(description, 1000)
+        transcript = text(transcript.replace("\r\n", "\n").replace("\r", "\n"), 200000)
+        image = image_data(image)
         source = Path(path)
         if content_type not in TYPES or source.is_symlink() or not source.is_file():
             raise Error(422, "invalid_audio", "Invalid audio file")
@@ -126,6 +170,7 @@ class AudioLibrary(Playlist):
                 422, "invalid_audio", "The file is not a valid audio"
             ) from error
         audio_id = uuid.uuid4().hex
+        image = VisualLibrary().upload(image, f"{self.folder.parent.name}:{audio_id}")
         filename = f"{audio_id}.{TYPES[content_type]}"
         destination = self.folder / filename
         temporary = self.folder / f".{audio_id}.upload"
@@ -141,7 +186,7 @@ class AudioLibrary(Playlist):
             finally:
                 os.close(directory)
             self.db.execute(
-                "INSERT INTO audio_library_items(id,title,description,filename,content_type,digest,duration,size,created) VALUES(?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO audio_library_items(id,title,description,filename,content_type,digest,duration,size,created,transcript,image) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     audio_id,
                     title,
@@ -152,6 +197,8 @@ class AudioLibrary(Playlist):
                     duration,
                     size,
                     time.time_ns(),
+                    transcript,
+                    image,
                 ),
             )
         except Exception:
@@ -170,6 +217,7 @@ class AudioLibrary(Playlist):
             "question": row["title"],
             "answer": row["description"],
             "transcript": row["transcript"],
+            "image": row["image"],
             "version": row["digest"],
             "duration": row["duration"],
             "position": progress["position"] if progress else 0,

@@ -198,6 +198,54 @@ volume adicional. O backup completo do Mnemo inclui a biblioteca e seu progresso
 A exportação `.colpkg` continua sendo apenas do Anki; importar uma coleção
 preserva os arquivos e os dados da biblioteca independente já existente.
 
+### Imagens no Visual Library
+
+Configure no backend (reinicie após alterar):
+
+```dotenv
+VISUAL_LIBRARY_ENABLED=true
+VISUAL_LIBRARY_BASE_URL=http://visuallibrary:3000
+VISUAL_LIBRARY_TOKEN=TOKEN_DA_APLICACAO_MNEMO
+```
+
+Cadastre um token de aplicação no Visual Library. A chave fica somente no backend,
+enviada como Bearer em uploads e leituras; não deve ser colocada no frontend.
+O contrato é `POST /api/assets`, com `image`, `source=mnemo`,
+`hiddenFromGallery=false` e referência `audio_story` com perfil/ID da história.
+O Mnemo guarda o ID remoto; os bytes novos ficam no Visual Library.
+Áudios, transcrições e descrições continuam no Mnemo.
+
+A flag controla novos uploads. Desligá-la preserva a leitura das referências
+existentes, desde que host e token permaneçam configurados. Imagens locais
+anteriores continuam locais; não há migração automática. Remover uma história
+não exclui o asset central, que pode estar sendo usado em outro lugar.
+Falhas remotas retornam 503 sem criar a história; o formulário permite tentar
+novamente. Uploads usam deduplicação por conteúdo do Visual Library.
+A leitura autenticada passa por `GET /v1/learners/{learner}/audio-library/{id}/image`;
+uma imagem indisponível permite recarregar sem interromper o áudio.
+
+No Mordor, o serviço é `visuallibrary:3000` na rede externa `fables`.
+O container Mnemo precisa estar nessa mesma rede (o compose atual do Mordor já está).
+Em produção, o Ansible gera `mnemo.env`: configure
+`mnemo_visual_library_enabled: true` em `vars/main_vars.yml` e
+`MNEMO_VISUAL_LIBRARY_TOKEN` em `docker_secrets` no Vault do Mordor.
+A chave `MNEMO_API_KEY` também deve estar no Vault, preservando a atual.
+O deploy principal copia o compose versionado, gera o ambiente e reconcilia a stack. No Compose de desenvolvimento,
+as variáveis já são repassadas; para usar a instância do Mordor em uma instalação
+Docker local que também tenha essa rede, use um override:
+
+```yaml
+services:
+  mnemo:
+    networks: [default, fables]
+networks:
+  fables:
+    external: true
+```
+
+O backup Mnemo guarda as referências remotas. Inclua também dados e banco do
+Visual Library no plano de backup para preservar os originais.
+
 ### API da biblioteca
 
 Os endpoints de biblioteca são autenticados e isolados por perfil:
@@ -206,7 +254,8 @@ Os endpoints de biblioteca são autenticados e isolados por perfil:
 - `POST /v1/learners/{learner}/audio-library/query`: próxima página com `goal`,
   `limit` e `exclude_audio_ids`.
 - `POST /v1/learners/{learner}/audio-library/upload`: multipart com `audio`,
-  `title` opcional e `description` opcional, limite de 100 MiB por arquivo.
+  `title`, `description`, `transcript` e `image` opcionais, limite de 100 MiB por áudio.
+  A imagem é uma data URL PNG/JPEG/WebP de até 512 KiB.
 - `PATCH /v1/learners/{learner}/audio-library`: organiza a fila com `action`,
   `audio_id` e `before_audio_id`/`after_audio_id` quando aplicável.
 - `PATCH /v1/learners/{learner}/audio-library/{id}`: altera título, descrição e

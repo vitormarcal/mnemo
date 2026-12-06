@@ -447,3 +447,47 @@ test("library repeats unfinished audio up to its goal without entering completed
   ).json();
   expect(result.items.map((t) => t.plays)).toEqual([2, 2]);
 });
+
+test("story image loads through authenticated proxy and opens at full size", async ({
+  page,
+}) => {
+  const { base, headers } = await open(page);
+  const image = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXioAAAAASUVORK5CYII=",
+    "base64",
+  );
+  const response = await page.request.post(`${base}/audio-library/upload`, {
+    headers,
+    multipart: {
+      audio: { name: "story.wav", mimeType: "audio/wav", buffer: wav(20) },
+      title: "Illustrated story",
+      transcript: "A small scene.",
+      image: `data:image/png;base64,${image.toString("base64")}`,
+    },
+  });
+  expect(response.ok()).toBeTruthy();
+  const track = await response.json();
+  await page.route(/\/audio-library(?:\?|\/query)/, async (route) => {
+    const result = await route.fetch();
+    const data = await result.json();
+    for (const item of data.items)
+      item.image = "visual-library:c0902e4d-6d90-4f0b-a544-d6822fbf052d";
+    await route.fulfill({ response: result, json: data });
+  });
+  const loaded = page.waitForResponse(
+    `${base}/audio-library/${track.id}/image`,
+  );
+  await library(page);
+  expect((await loaded).ok()).toBeTruthy();
+  await expect(page.locator("#audio-library-cover")).toBeVisible();
+  await expect(page.locator("#audio-library-image-open")).toBeEnabled();
+  await page.locator("#audio-library-image-open").click();
+  await expect(page.locator("#audio-library-image-dialog")).toBeVisible();
+  await page.locator("#audio-library-image-zoom").click();
+  await expect(page.locator("#audio-library-image-zoom")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#audio-library-image-dialog")).not.toBeVisible();
+});
