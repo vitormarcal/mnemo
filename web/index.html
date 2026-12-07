@@ -898,6 +898,109 @@
             maxlength="2000"
             placeholder="Vocabulário, contexto ou uma dica para lembrar"
           ></textarea>
+          <section
+            id="story-clip-section"
+            hidden
+            aria-label="Áudio da história"
+          >
+            <label class="checkbox-label"
+              ><input id="story-clip-enabled" type="checkbox" /> Usar trecho da
+              história</label
+            >
+            <p class="field-help">
+              Marque o início e o fim enquanto ouve. O trecho será anexado ao
+              card ao salvar.
+            </p>
+            <div id="story-clip-editor" hidden>
+              <audio id="story-clip-audio" controls preload="metadata"></audio>
+              <fieldset id="story-clip-controls" class="plain-fields" disabled>
+                <div class="story-clip-boundaries">
+                  <div>
+                    <label for="story-clip-start">Início (segundos)</label>
+                    <input
+                      id="story-clip-start"
+                      type="number"
+                      min="0"
+                      step="0.1"
+                    />
+                    <button
+                      id="story-clip-mark-start"
+                      type="button"
+                      class="text-button"
+                    >
+                      Marcar início aqui
+                    </button>
+                    <div class="story-clip-nudge">
+                      <button
+                        type="button"
+                        data-clip-edge="start"
+                        data-clip-step="-0.1"
+                        aria-label="Antecipar início em 0,1 segundo"
+                      >
+                        −0,1 s
+                      </button>
+                      <button
+                        type="button"
+                        data-clip-edge="start"
+                        data-clip-step="0.1"
+                        aria-label="Adiar início em 0,1 segundo"
+                      >
+                        +0,1 s
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label for="story-clip-end">Fim (segundos)</label>
+                    <input
+                      id="story-clip-end"
+                      type="number"
+                      min="0"
+                      step="0.1"
+                    />
+                    <button
+                      id="story-clip-mark-end"
+                      type="button"
+                      class="text-button"
+                    >
+                      Marcar fim aqui
+                    </button>
+                    <div class="story-clip-nudge">
+                      <button
+                        type="button"
+                        data-clip-edge="end"
+                        data-clip-step="-0.1"
+                        aria-label="Antecipar fim em 0,1 segundo"
+                      >
+                        −0,1 s
+                      </button>
+                      <button
+                        type="button"
+                        data-clip-edge="end"
+                        data-clip-step="0.1"
+                        aria-label="Adiar fim em 0,1 segundo"
+                      >
+                        +0,1 s
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <p id="story-clip-summary" role="status"></p>
+                <button
+                  id="story-clip-preview"
+                  type="button"
+                  class="button secondary"
+                >
+                  Ouvir trecho
+                </button>
+              </fieldset>
+            </div>
+            <p
+              id="story-clip-error"
+              class="notice error"
+              role="status"
+              hidden
+            ></p>
+          </section>
           <label class="checkbox-label"
             ><input id="generate-audio" type="checkbox" checked /> Gerar áudio
             automaticamente</label

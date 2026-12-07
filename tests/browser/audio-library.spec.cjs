@@ -649,3 +649,107 @@ test("story selections enforce card length and reuse duplicate validation", asyn
   await expect(page.locator("#phrase-question")).toHaveValue("");
   await expect(page.locator("#phrase-source")).toBeHidden();
 });
+
+test("a selected story sentence can use a precisely marked original audio clip", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { base, headers } = await open(page);
+  const original = wav(12);
+  const uploaded = await page.request.post(`${base}/audio-library/upload`, {
+    headers,
+    multipart: {
+      audio: {
+        name: "clip-story.wav",
+        mimeType: "audio/wav",
+        buffer: original,
+      },
+      title: "Clipped story",
+      transcript: "A little story.",
+    },
+  });
+  const story = await uploaded.json();
+  await library(page);
+  await page.locator("#playlist-transcript-toggle").click();
+  await page.locator("#playlist-transcript-text").evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(range);
+  });
+  await page.locator("#transcript-create-card").click();
+  await page.locator("#phrase-answer").fill("Uma pequena história.");
+  await page.locator("#story-clip-enabled").check();
+  await expect(page.locator("#story-clip-controls")).toBeEnabled();
+  await expect(page.locator("#generate-audio")).toBeDisabled();
+  await expect(page.locator("#phrase-audio")).toBeDisabled();
+  await page.locator("#story-clip-end").fill("0");
+  await page.locator("#save-phrase").click();
+  await expect(page.locator("#form-error")).toContainText(
+    "início menor que o fim",
+  );
+  await expect(page.locator("#phrase-dialog")).toBeVisible();
+  await page.locator("#story-clip-audio").evaluate((a) => {
+    a.currentTime = 1;
+  });
+  await page.locator("#story-clip-mark-start").click();
+  await expect(page.locator("#story-clip-start")).toHaveValue("1.0");
+  await page.locator("#story-clip-audio").evaluate((a) => {
+    a.currentTime = 2.2;
+  });
+  await page.locator("#story-clip-mark-end").click();
+  await page
+    .getByRole("button", { name: "Antecipar fim em 0,1 segundo", exact: true })
+    .click();
+  await expect(page.locator("#story-clip-end")).toHaveValue("2.1");
+  await page.locator("#story-clip-preview").click();
+  await expect
+    .poll(() => page.locator("#story-clip-audio").evaluate((a) => !a.paused))
+    .toBe(true);
+  await expect
+    .poll(() => page.locator("#story-clip-audio").evaluate((a) => a.paused))
+    .toBe(true);
+  expect(
+    await page.locator("#story-clip-audio").evaluate((a) => a.currentTime),
+  ).toBeLessThan(2.5);
+  const saved = page.waitForResponse(
+    (r) =>
+      r.url().endsWith("/phrases/upload") && r.request().method() === "POST",
+  );
+  await page.locator("#save-phrase").click();
+  const response = await saved;
+  expect(response.status()).toBe(201);
+  const card = await response.json();
+  await expect(page.locator("#phrase-dialog")).not.toBeVisible();
+  const audio = await page.request.get(`${base}/notes/${card.note.id}/audio`, {
+    headers,
+  });
+  expect(audio.ok()).toBeTruthy();
+  const bytes = await audio.body();
+  expect(bytes.length).toBeLessThan(original.length);
+  const duration = await page.evaluate(async (encoded) => {
+    const data = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([data], { type: "audio/mpeg" }));
+    const audio = new Audio(url);
+    try {
+      return await new Promise((resolve, reject) => {
+        audio.onloadedmetadata = () => resolve(audio.duration);
+        audio.onerror = reject;
+      });
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }, bytes.toString("base64"));
+  expect(duration).toBeGreaterThan(1);
+  expect(duration).toBeLessThan(1.4);
+  const preserved = await page.request.get(
+    `${base}/audio-library/${story.id}/audio`,
+    { headers },
+  );
+  expect(await preserved.body()).toEqual(original);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+});

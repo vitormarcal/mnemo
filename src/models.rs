@@ -135,7 +135,15 @@ pub struct ReviewInput {
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
+pub struct SourceClip {
+    pub start: f64,
+    pub end: f64,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct NewPhrase {
+    pub source_clip: Option<SourceClip>,
     pub source_audio_id: Option<String>,
     pub explanation: Option<String>,
     pub speech: Option<SpeechSettings>,

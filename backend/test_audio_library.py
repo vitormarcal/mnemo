@@ -1,8 +1,12 @@
 import base64
 import hashlib
+import io
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+import mutagen
 
 from backend.test_playlist import wav_audio
 from backend.worker import Backend, Error
@@ -92,6 +96,91 @@ class AudioLibraryTests(unittest.TestCase):
                 source_audio_id="0" * 32,
             )
         self.assertEqual(self.call("dashboard")["phrases"], 0)
+
+    def test_card_audio_is_cut_from_story_without_changing_original(self):
+        story = self.upload(seconds=3)
+        file = self.call("audio_library_audio", audio_id=story["id"])
+        original = Path(file["path"]).read_bytes()
+        card = self.call(
+            "create_phrase",
+            question="A cut.",
+            answer="Um trecho.",
+            source_audio_id=story["id"],
+            source_clip={"start": 0.5, "end": 1.5},
+        )
+        media = self.backend.profile("listener").audio_name(
+            self.backend.profile("listener").get_note(card["note"]["id"])
+        )
+        data = (
+            Path(self.backend.profile("listener").col.media.dir()) / media
+        ).read_bytes()
+        duration = mutagen.File(io.BytesIO(data)).info.length
+        self.assertGreater(duration, 0.9)
+        self.assertLess(duration, 1.3)
+        self.assertEqual(Path(file["path"]).read_bytes(), original)
+        with patch("backend.audio_library.AudioLibrary.clip") as cut:
+            with self.assertRaises(Error):
+                self.call(
+                    "create_phrase",
+                    question="A cut.",
+                    answer="Duplicado.",
+                    source_audio_id=story["id"],
+                    source_clip={"start": 0, "end": 1},
+                )
+            cut.assert_not_called()
+        self.call("audio_library_delete", audio_id=story["id"], confirm=True)
+        self.assertEqual(
+            (
+                Path(self.backend.profile("listener").col.media.dir()) / media
+            ).read_bytes(),
+            data,
+        )
+
+    def test_invalid_clip_intervals_do_not_create_cards(self):
+        story = self.upload(seconds=3)
+        for clip in (
+            {"start": -1, "end": 1},
+            {"start": 1, "end": 1},
+            {"start": 2, "end": 1},
+            {"start": 0, "end": 4},
+            {"start": True, "end": 1},
+            {"start": 0, "end": float("nan")},
+            {"start": 0},
+            {"start": 3.01, "end": 3.02},
+        ):
+            with self.subTest(clip=clip), self.assertRaises(Error):
+                self.call(
+                    "create_phrase",
+                    question="Bad clip.",
+                    answer="Inválido.",
+                    source_audio_id=story["id"],
+                    source_clip=clip,
+                )
+        with self.assertRaises(Error):
+            self.call(
+                "create_phrase",
+                question="No source.",
+                answer="Inválido.",
+                source_clip={"start": 0, "end": 1},
+            )
+        self.assertEqual(self.call("dashboard")["phrases"], 0)
+
+    def test_clip_tool_failure_preserves_library_without_creating_card(self):
+        story = self.upload(seconds=3)
+        with patch(
+            "backend.audio_library.subprocess.run", side_effect=FileNotFoundError
+        ):
+            with self.assertRaises(Error) as result:
+                self.call(
+                    "create_phrase",
+                    question="Cut failed.",
+                    answer="Falhou.",
+                    source_audio_id=story["id"],
+                    source_clip={"start": 0, "end": 1},
+                )
+        self.assertEqual(result.exception.code, "audio_clip_failed")
+        self.assertEqual(self.call("dashboard")["phrases"], 0)
+        self.assertEqual(self.call("audio_library")["total"], 1)
 
     def test_invalid_image_does_not_create_audio(self):
         with self.assertRaises(Error):

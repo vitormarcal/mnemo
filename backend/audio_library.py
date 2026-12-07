@@ -7,6 +7,8 @@ import math
 import os
 import re
 import shutil
+import subprocess
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -130,6 +132,111 @@ class AudioLibrary(Playlist):
             "version": row["digest"],
             "size": row["size"],
         }
+
+    def validate_clip(self, audio_id, clip):
+        row = self.item(audio_id)
+        if not isinstance(clip, dict) or set(clip) != {"start", "end"}:
+            raise Error(422, "validation_error", "Informe início e fim do trecho.")
+        start, end = clip["start"], clip["end"]
+        if (
+            any(
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+                for value in (start, end)
+            )
+            or not 0 <= start < end
+        ):
+            raise Error(422, "validation_error", "O fim deve ser maior que o início.")
+        duration = row["duration"]
+        if duration is None:
+            try:
+                result = subprocess.run(
+                    [
+                        "ffprobe",
+                        "-v",
+                        "error",
+                        "-protocol_whitelist",
+                        "file,pipe",
+                        "-show_entries",
+                        "format=duration",
+                        "-of",
+                        "default=noprint_wrappers=1:nokey=1",
+                        str(self.file_path(row)),
+                    ],
+                    capture_output=True,
+                    timeout=5,
+                    check=True,
+                )
+                duration = float(result.stdout)
+            except (OSError, subprocess.SubprocessError, ValueError):
+                raise Error(
+                    422,
+                    "invalid_audio",
+                    "Não foi possível determinar a duração da história.",
+                ) from None
+        if not math.isfinite(duration) or start >= duration or end > duration + 0.05:
+            raise Error(
+                422,
+                "validation_error",
+                "O trecho deve estar dentro da duração da história.",
+            )
+        return start, min(end, duration)
+
+    def clip(self, audio_id, clip):
+        start, end = self.validate_clip(audio_id, clip)
+        source = self.file_path(self.item(audio_id))
+        maximum = 10 * 1024 * 1024
+        with tempfile.TemporaryDirectory(prefix="mnemo-clip-") as directory:
+            output = Path(directory) / "clip.mp3"
+            try:
+                subprocess.run(
+                    [
+                        "ffmpeg",
+                        "-nostdin",
+                        "-v",
+                        "error",
+                        "-protocol_whitelist",
+                        "file,pipe",
+                        "-ss",
+                        str(start),
+                        "-i",
+                        str(source),
+                        "-t",
+                        str(end - start),
+                        "-map",
+                        "0:a:0",
+                        "-vn",
+                        "-c:a",
+                        "libmp3lame",
+                        "-b:a",
+                        "128k",
+                        "-fs",
+                        str(maximum + 1),
+                        str(output),
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                    timeout=20,
+                    check=True,
+                )
+                data = output.read_bytes()
+            except (OSError, subprocess.SubprocessError):
+                raise Error(
+                    503,
+                    "audio_clip_failed",
+                    "Não foi possível recortar o áudio. Tente novamente.",
+                ) from None
+            if not data or len(data) >= maximum:
+                raise Error(
+                    422,
+                    "audio_too_large",
+                    "O trecho deve ter até 10 MB. Selecione um intervalo menor.",
+                )
+            return {
+                "data": base64.b64encode(data).decode(),
+                "content_type": "audio/mpeg",
+            }
 
     def image(self, audio_id):
         reference = self.item(audio_id)["image"]

@@ -192,6 +192,21 @@ Salvar fecha o formulário e mostra **Card criado · Ver card**, sem sair da
 história. O último baralho usado nesse fluxo é lembrado por perfil.
 A validação de duplicatas é a mesma da criação normal.
 
+Para usar a narração original no card, marque **Usar trecho da história**.
+O player do formulário permite ouvir e marcar início/fim na posição atual,
+editar os tempos em segundos e ajustar cada limite em 0,1 segundo.
+**Ouvir trecho** reproduz apenas o intervalo selecionado. A posição da história
+é sugerida como início; o fim começa cinco segundos depois, limitado à duração.
+O intervalo só é confirmado quando você salva o card.
+
+O servidor recorta e converte o trecho para MP3, anexando-o à mídia do Anki.
+O áudio original permanece intacto, e o card conserva seu áudio mesmo após
+a exclusão da história. O trecho substitui a voz automática e o arquivo
+anexado naquele card. Sem marcar a opção, o fluxo anterior é preservado.
+O recorte exige FFmpeg/FFprobe, incluídos na imagem Docker; em execução nativa,
+instale o pacote `ffmpeg`. Falhas e intervalos inválidos preservam o formulário
+e não criam um card incompleto. O limite de áudio do card continua em 10 MB.
+
 O card guarda `source.audio_id` e `source.title` em metadados locais,
 separados do conteúdo do Anki. A origem aparece na biblioteca de cards,
 na edição e após revelar a resposta na revisão, com link para a história.
@@ -200,6 +215,8 @@ esse metadado. Excluir a história preserva o card e o título de origem.
 
 Na API de criação JSON ou multipart, `source_audio_id` é opcional e deve
 identificar uma história existente no mesmo perfil.
+Para recortar, envie também `source_clip: {"start": 1.2, "end": 3.4}`
+(em segundos; no multipart, como texto JSON), sem `speech` nem áudio anexado.
 
 ### Armazenamento da biblioteca
 

@@ -10,7 +10,7 @@ FROM python:${PYTHON_VERSION}-slim-bookworm AS python-base
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates libgcc-s1 \
+    && apt-get install -y --no-install-recommends ca-certificates libgcc-s1 ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 FROM python-base AS python-dependencies

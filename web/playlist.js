@@ -810,7 +810,14 @@
       return;
     pausePlayback();
     $("transcript-card-actions").hidden = true;
-    openPhraseFromStory(excerpt);
+    openPhraseFromStory({
+      ...excerpt,
+      position: audio.currentTime,
+      duration: Number.isFinite(audio.duration)
+        ? audio.duration
+        : selected.duration,
+      audioUrl: audio.getAttribute("src"),
+    });
   });
   window.addEventListener("mnemo:story-card-created", (event) => {
     createdStoryCard = event.detail;

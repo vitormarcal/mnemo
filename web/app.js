@@ -962,6 +962,176 @@ $("phrase-form").addEventListener("reset", clearPhraseCheck);
 $("phrase-dialog").addEventListener("close", clearPhraseCheck);
 
 let phraseStorySource = null;
+let clipObjectUrl = null,
+  clipController = null,
+  clipPreviewTimer = null,
+  clipPreviewing = false,
+  clipPreviewEpoch = 0,
+  clipLoadGeneration = 0;
+const clipPlayer = $("story-clip-audio");
+function stopClipPreview() {
+  clipPreviewEpoch++;
+  clearTimeout(clipPreviewTimer);
+  clipPreviewing = false;
+  clipPlayer.pause();
+}
+function clearStoryClip() {
+  clipLoadGeneration++;
+  stopClipPreview();
+  clipController?.abort();
+  clipController = null;
+  clipPlayer.removeAttribute("src");
+  clipPlayer.load();
+  if (clipObjectUrl) URL.revokeObjectURL(clipObjectUrl);
+  clipObjectUrl = null;
+  $("story-clip-section").hidden = true;
+  $("story-clip-enabled").checked = false;
+  $("story-clip-editor").hidden = true;
+  $("story-clip-controls").disabled = true;
+  $("phrase-audio").disabled = false;
+  notice("story-clip-error", "");
+}
+function storyClipValues() {
+  const start = $("story-clip-start").valueAsNumber;
+  const end = $("story-clip-end").valueAsNumber;
+  const duration = clipPlayer.duration;
+  if (
+    !Number.isFinite(start) ||
+    !Number.isFinite(end) ||
+    !Number.isFinite(duration) ||
+    start < 0 ||
+    end <= start ||
+    end > duration + 0.05
+  )
+    throw new Error(
+      "Informe um início menor que o fim, dentro da duração da história.",
+    );
+  return { start, end };
+}
+function updateClipSummary() {
+  if (clipPreviewing) stopClipPreview();
+  try {
+    const { start, end } = storyClipValues();
+    $("story-clip-summary").textContent =
+      `Trecho: ${start.toFixed(1)} s → ${end.toFixed(1)} s · ${(end - start).toFixed(1)} s`;
+    $("story-clip-preview").disabled = false;
+    notice("story-clip-error", "");
+  } catch (error) {
+    $("story-clip-summary").textContent = "";
+    $("story-clip-preview").disabled = true;
+    notice("story-clip-error", error.message);
+  }
+}
+$("story-clip-enabled").addEventListener("change", async () => {
+  const generation = ++clipLoadGeneration;
+  clipController?.abort();
+  const enabled = $("story-clip-enabled").checked;
+  $("story-clip-editor").hidden = !enabled;
+  $("phrase-audio").disabled = enabled;
+  if (enabled) $("audio-preview").pause();
+  speechUi.uploadChanged();
+  stopClipPreview();
+  if (!enabled || !phraseStorySource) return;
+  if (clipPlayer.getAttribute("src")) return;
+  const story = phraseStorySource;
+  clipController = new AbortController();
+  notice("story-clip-error", "Carregando áudio da história…");
+  try {
+    let url = story.audioUrl;
+    if (!url) {
+      const blob = await request(`/audio-library/${story.audio_id}/audio`, {
+        raw: true,
+        signal: clipController.signal,
+        timeout: 120000,
+      });
+      if (phraseStorySource !== story || generation !== clipLoadGeneration)
+        return;
+      clipObjectUrl = URL.createObjectURL(blob);
+      url = clipObjectUrl;
+    }
+    if (phraseStorySource !== story || generation !== clipLoadGeneration)
+      return;
+    clipPlayer.src = url;
+    clipPlayer.load();
+  } catch (error) {
+    if (phraseStorySource === story && generation === clipLoadGeneration) {
+      notice("story-clip-error", error.message);
+      $("story-clip-enabled").checked = false;
+      $("phrase-audio").disabled = false;
+      speechUi.uploadChanged();
+    }
+  }
+});
+clipPlayer.addEventListener("loadedmetadata", () => {
+  if (!phraseStorySource || !Number.isFinite(clipPlayer.duration)) return;
+  const duration = clipPlayer.duration;
+  const start = Math.max(
+    0,
+    Math.min(phraseStorySource.position || 0, duration - 0.1),
+  );
+  $("story-clip-start").value = (Math.floor(start * 10) / 10).toFixed(1);
+  $("story-clip-end").value = (
+    Math.floor(Math.min(duration, start + 5) * 10) / 10
+  ).toFixed(1);
+  $("story-clip-start").max = String(duration);
+  $("story-clip-end").max = String(duration);
+  clipPlayer.currentTime = start;
+  $("story-clip-controls").disabled = false;
+  updateClipSummary();
+});
+clipPlayer.addEventListener("error", () => {
+  if (phraseStorySource && clipPlayer.getAttribute("src")) {
+    $("story-clip-controls").disabled = true;
+    clipPlayer.removeAttribute("src");
+    notice(
+      "story-clip-error",
+      "Não foi possível carregar o áudio. Desmarque e marque a opção para tentar novamente.",
+    );
+  }
+});
+for (const edge of ["start", "end"]) {
+  $("story-clip-" + edge).addEventListener("input", updateClipSummary);
+  $("story-clip-mark-" + edge).addEventListener("click", () => {
+    $("story-clip-" + edge).value = clipPlayer.currentTime.toFixed(1);
+    updateClipSummary();
+  });
+}
+for (const button of document.querySelectorAll("[data-clip-edge]"))
+  button.addEventListener("click", () => {
+    const input = $("story-clip-" + button.dataset.clipEdge);
+    input.value = Math.max(
+      0,
+      Math.min(
+        clipPlayer.duration,
+        input.valueAsNumber + Number(button.dataset.clipStep),
+      ),
+    ).toFixed(1);
+    updateClipSummary();
+  });
+$("story-clip-preview").addEventListener("click", async () => {
+  try {
+    const { start, end } = storyClipValues();
+    stopClipPreview();
+    clipPlayer.currentTime = start;
+    const epoch = clipPreviewEpoch;
+    clipPreviewing = true;
+    await clipPlayer.play();
+    if (epoch !== clipPreviewEpoch) return;
+    clipPreviewTimer = setTimeout(
+      stopClipPreview,
+      ((end - start) / clipPlayer.playbackRate) * 1000,
+    );
+  } catch (error) {
+    notice("story-clip-error", error.message);
+  }
+});
+clipPlayer.addEventListener("timeupdate", () => {
+  if (
+    clipPreviewing &&
+    clipPlayer.currentTime >= $("story-clip-end").valueAsNumber
+  )
+    stopClipPreview();
+});
 function storySourceLink(container, source) {
   container.replaceChildren();
   container.hidden = !source;
@@ -971,8 +1141,10 @@ function storySourceLink(container, source) {
   container.append("História de origem: ", link);
 }
 function openPhraseFromStory(story) {
+  clearStoryClip();
   $("phrase-form").reset();
   phraseStorySource = story;
+  $("story-clip-section").hidden = false;
   openPhraseDialog();
   $("phrase-question").value = story.text;
   $("phrase-source").textContent = `História de origem: ${story.title}`;
@@ -991,6 +1163,8 @@ $("phrase-dialog").addEventListener("close", () => {
     phraseStorySource = null;
   }
   $("phrase-source").hidden = true;
+  clearStoryClip();
+  speechUi.uploadChanged();
 });
 function openPhraseDialog() {
   if (state.data) renderDecks(state.data.decks);
@@ -1041,13 +1215,26 @@ $("phrase-form").addEventListener("submit", async (event) => {
     notice("form-error", "Preencha a frase e a tradução.");
     return;
   }
+  const clipping = Boolean(story && $("story-clip-enabled").checked);
+  if (clipping) {
+    try {
+      values.set("source_clip", JSON.stringify(storyClipValues()));
+      values.delete("audio");
+      stopClipPreview();
+    } catch (error) {
+      notice("form-error", error.message);
+      return;
+    }
+  }
   phraseSaving = true;
-  const speech = speechUi.creationSettings();
+  const speech = clipping ? null : speechUi.creationSettings();
   if (speech) values.set("speech", JSON.stringify(speech));
   $("phrase-fields").disabled = true;
-  $("save-phrase").firstChild.textContent = speech
-    ? "Gerando áudio… "
-    : "Salvando… ";
+  $("save-phrase").firstChild.textContent = clipping
+    ? "Recortando áudio… "
+    : speech
+      ? "Gerando áudio… "
+      : "Salvando… ";
   clearPhraseCheck();
   notice("form-error", "");
   notice("form-success", "");

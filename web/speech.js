@@ -181,7 +181,9 @@ const speechUi = (() => {
 
   function uploadChanged() {
     if (!config) return;
-    const uploaded = Boolean(el("phrase-audio").files.length);
+    const clipped =
+      !el("story-clip-section").hidden && el("story-clip-enabled").checked;
+    const uploaded = Boolean(el("phrase-audio").files.length) || clipped;
     el("speech-editor-controls").disabled =
       uploaded || !el("generate-audio").checked;
     el("speech-editor-controls").hidden =

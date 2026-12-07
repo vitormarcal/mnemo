@@ -287,6 +287,11 @@ async fn create_with_audio(
     mut audio: Option<Value>,
 ) -> Result<Phrase, ApiError> {
     let speech = input.speech.take();
+    if input.source_clip.is_some() && (audio.is_some() || speech.is_some()) {
+        return Err(ApiError::validation(
+            "Escolha apenas uma fonte de áudio para o card.",
+        ));
+    }
     let mut args = serde_json::to_value(&input).map_err(ApiError::internal)?;
     args.as_object_mut().unwrap().remove("speech");
     if audio.is_none()
@@ -351,6 +356,8 @@ pub async fn check_phrase(
 #[derive(utoipa::ToSchema)]
 #[allow(dead_code)]
 pub struct MultipartPhrase {
+    /// JSON string with start and end in seconds.
+    source_clip: Option<String>,
     /// Optional source story from this learner's audio library.
     source_audio_id: Option<String>,
     explanation: Option<String>,
@@ -420,6 +427,7 @@ pub async fn upload_phrase(
                 );
             }
         } else if [
+            "source_clip",
             "source_audio_id",
             "question",
             "answer",
@@ -439,7 +447,7 @@ pub async fn upload_phrase(
             }
             fields.insert(
                 name.clone(),
-                if name == "speech" {
+                if name == "speech" || name == "source_clip" {
                     serde_json::from_str(&text)
                         .map_err(|_| ApiError::validation("Invalid speech JSON"))?
                 } else if ["deck_id", "external_id"].contains(&name.as_str()) && text.is_empty() {

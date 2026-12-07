@@ -2977,3 +2977,39 @@ body:not(.library-page) .stat {
     justify-content: space-between;
   }
 }
+
+#story-clip-section {
+  margin: 20px 0;
+  padding: 16px;
+  background: var(--soft);
+  border-radius: 12px;
+}
+#story-clip-audio {
+  width: 100%;
+  margin: 12px 0;
+}
+.story-clip-boundaries {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.story-clip-boundaries input {
+  width: 100%;
+}
+.story-clip-nudge {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.story-clip-nudge button {
+  flex: 1;
+  padding: 8px;
+}
+@media (max-width: 480px) {
+  .story-clip-boundaries {
+    gap: 12px;
+  }
+  .story-clip-nudge {
+    flex-wrap: wrap;
+  }
+}

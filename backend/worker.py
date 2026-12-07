@@ -538,12 +538,21 @@ class Profile:
         external_id=None,
         explanation=None,
         source_audio_id=None,
+        source_clip=None,
     ):
         question = valid_text(question, "question", 2000, multiline=True)
         answer = valid_text(answer, "answer", 2000, multiline=True)
         explanation = valid_explanation(explanation)
         if source_audio_id is not None:
             self.audio_library.item(source_audio_id)
+        if source_clip is not None:
+            if source_audio_id is None:
+                raise Error(
+                    422,
+                    "validation_error",
+                    "A história de origem é obrigatória para recortar áudio.",
+                )
+            self.audio_library.validate_clip(source_audio_id, source_clip)
         if self.check_phrase(question)["exists"]:
             # Check all decks before writing either a note or a media file.
             raise Error(
@@ -573,9 +582,16 @@ class Profile:
         external_id=None,
         explanation=None,
         source_audio_id=None,
+        source_clip=None,
     ):
         prepared = self.prepare_phrase(
-            question, answer, deck_id, external_id, explanation, source_audio_id
+            question,
+            answer,
+            deck_id,
+            external_id,
+            explanation,
+            source_audio_id,
+            source_clip,
         )
         question, answer, external_id = (
             prepared["question"],
@@ -583,6 +599,14 @@ class Profile:
             prepared["external_id"],
         )
         did = int(prepared["deck_id"])
+        if source_clip is not None:
+            if audio is not None:
+                raise Error(
+                    422,
+                    "validation_error",
+                    "Escolha entre trecho da história e áudio anexado.",
+                )
+            audio = self.audio_library.clip(source_audio_id, source_clip)
         filename = None
         try:
             if audio:
