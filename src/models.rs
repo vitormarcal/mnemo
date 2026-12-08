@@ -12,6 +12,8 @@ pub enum CardState {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct Card {
+    // Cached review responses from older versions have no direction flag.
+    #[serde(default)]
     pub reverse: bool,
     /// Native Anki card ID, represented as a string to preserve integer precision.
     pub id: String,
@@ -44,6 +46,7 @@ pub struct StorySource {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct Note {
+    #[serde(default)]
     pub reverse_enabled: bool,
     pub source: Option<StorySource>,
     pub revision: String,
