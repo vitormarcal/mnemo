@@ -54,7 +54,8 @@ class ManagementTests(unittest.TestCase):
         )
         profile = self.backend.profiles["pessoal"]
         note = profile.col.get_note(int(phrase["note"]["id"]))
-        self.assertEqual(len(note.fields), 4)
+        self.assertEqual(len(note.fields), 5)
+        self.assertEqual(note["AddReverse"], "")
         self.assertIn('data-mnemo-explanation="1"', note["Answer"])
         self.assertIn("background:#e7f3ee", note["Answer"])
         self.assertNotIn("<script>", note["Answer"])

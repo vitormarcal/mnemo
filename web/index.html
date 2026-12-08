@@ -740,6 +740,9 @@
         aria-label="Cartão de revisão"
         aria-busy="false"
       >
+        <p id="study-direction" class="field-help" hidden>
+          Reverso · resposta → frase original
+        </p>
         <div class="question-line">
           <kbd class="audio-shortcut">R</kbd
           ><button
@@ -888,6 +891,19 @@
             placeholder="Tradução ou resposta"
             required
           ></textarea>
+          <label class="checkbox-label"
+            ><input
+              id="phrase-reverse"
+              name="reverse"
+              value="true"
+              type="checkbox"
+            />
+            Criar também o card reverso</label
+          >
+          <p class="field-help">
+            Cria também resposta → frase original. Cada sentido tem sua própria
+            revisão; editar o conteúdo atualiza os dois.
+          </p>
           <section
             id="story-clip-section"
             hidden
@@ -1284,6 +1300,10 @@
           progresso de estudo é preservado.
         </p>
         <p id="edit-source" hidden></p>
+        <p id="edit-reverse" class="field-help" hidden>
+          Esta frase tem cards original e reverso. As alterações de conteúdo
+          valem para ambos.
+        </p>
         <p id="edit-error" class="notice error" role="alert" hidden></p>
         <div class="dialog-actions">
           <button type="button" class="button secondary" id="delete-phrase">

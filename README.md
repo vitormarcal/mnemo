@@ -179,6 +179,34 @@ Editar os detalhes preserva as escutas. Arquivos idênticos são detectados por
 SHA-256 e não são adicionados duas vezes ao mesmo perfil. Há estados individuais
 para envios em lote: arquivos já enviados não são reenviados ao tentar novamente.
 
+### Card reverso opcional
+
+Ao cadastrar uma frase, marque **Criar também o card reverso** para gerar
+dois cards: **frase original → resposta** e **resposta → frase original**.
+A opção vem desmarcada e também está disponível no cadastro pela transcrição,
+inclusive quando o áudio é recortado da história.
+
+O Anki cria os dois cards a partir da mesma nota, com IDs e agendamentos
+independentes. Editar o texto atualiza os dois sentidos; excluir a frase remove
+ambos e seus históricos. Suspender ou mover um card continua sendo uma ação
+individual. A biblioteca identifica o card invertido com **Reverso**.
+Frases anteriores mantêm apenas o card original.
+
+O card reverso mostra a resposta em texto na frente. O áudio da frase original
+fica disponível somente após revelar o verso, evitando entregar a resposta.
+O arquivo de áudio é compartilhado e não é gerado nem armazenado duas vezes.
+
+Na API JSON, envie `reverse: true`; no multipart, envie `reverse=true`.
+O padrão é `false`. A criação continua retornando o card original.
+`note.reverse_enabled` informa se a nota tem reverso; `card.reverse` distingue
+cada sentido nas filas e na biblioteca. `note.content` permanece no sentido
+original: clientes devem inverter a apresentação quando `card.reverse=true`.
+
+O tipo nativo `Mnemo Phrase` recebe o campo opcional `AddReverse` e o segundo
+template `Reverse`. A migração mantém o campo vazio nas notas existentes,
+preservando seus cards e agendamentos. Backups e exportações `.colpkg`
+preservam os dois sentidos.
+
 ### Criar cards a partir da transcrição
 
 Na biblioteca de áudios, abra a transcrição e selecione um trecho de até
@@ -760,7 +788,7 @@ Preferências de voz locais são mantidas para baralhos cujos IDs continuem igua
 tokens e caches de idempotência anteriores à importação são descartados.
 
 O suporte é a coleções **originadas no Mnemo**, com tipo `Mnemo Phrase`
-(um cartão por nota) e cartões sob o baralho `Mnemo`. Coleções genéricas,
+(um cartão por nota, ou dois quando o reverso está habilitado) e cartões sob o baralho `Mnemo`. Coleções genéricas,
 baralhos renomeados fora dessa raiz ou frases duplicadas são rejeitados antes da
 troca. Edições textuais com HTML do editor do Anki são convertidas para texto na
 API. Não há merge entre coleções, `.apkg`, sincronização automática ou AnkiWeb.
@@ -768,10 +796,11 @@ A interoperabilidade é testada pela biblioteca oficial; não depende da GUI ins
 
 ### Áudio
 
-Ao mostrar cada cartão na revisão, a interface reproduz automaticamente seu áudio
+Ao mostrar o card original na revisão, a interface reproduz automaticamente seu áudio
 salvo ou usa a voz do navegador quando disponível. O botão de áudio e o atalho
 `R` permitem ouvir novamente. Ao trocar de cartão ou sair da revisão, a reprodução
-anterior é interrompida. Se o navegador bloquear a reprodução automática, use o
+anterior é interrompida. No card reverso, o áudio original só fica disponível
+após revelar a resposta. Se o navegador bloquear a reprodução automática, use o
 botão de áudio para iniciá-la.
 
 O multipart aceita `question`, `answer`, `deck_id`, `external_id` e `audio`.

@@ -821,6 +821,10 @@
   });
   window.addEventListener("mnemo:story-card-created", (event) => {
     createdStoryCard = event.detail;
+    $("transcript-card-success").firstChild.textContent = event.detail.note
+      .reverse_enabled
+      ? "Cards original e reverso criados. "
+      : "Card criado. ";
     $("transcript-card-success").hidden = false;
     selectedExcerpt = null;
     window.getSelection()?.removeAllRanges();

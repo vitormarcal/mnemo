@@ -209,3 +209,98 @@ test("adding consecutive phrases clears content and keeps the form and preferenc
   expect(second.card.deck_id).toBe(otherDeck);
   await expect(page.locator("#phrase-dialog")).toBeVisible();
 });
+
+test("optional reverse cards share content but review independently without revealing the answer", async ({
+  page,
+}) => {
+  const profile = randomUUID();
+  await page.addInitScript(
+    (profile) => localStorage.setItem("mnemo.learner", profile),
+    profile,
+  );
+  const base = `/web-api/learners/${profile}`,
+    headers = { "X-Mnemo-Client": "web" };
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/frases");
+  await expect(page.locator("#phrase-count")).toHaveText("0");
+  await page.locator("#add-button").click();
+  await expect(page.locator("#phrase-reverse")).not.toBeChecked();
+  await page.locator("#phrase-question").fill("Good morning.");
+  await page.locator("#phrase-answer").fill("Bom dia.");
+  await page.locator("#phrase-explanation").fill("A morning greeting.");
+  await page.locator("#phrase-reverse").check();
+  await page.locator("#generate-audio").uncheck();
+  const saved = page.waitForResponse((r) =>
+    r.url().endsWith("/phrases/upload"),
+  );
+  await page.locator("#save-phrase").click();
+  const created = await (await saved).json();
+  expect(created.note.reverse_enabled).toBe(true);
+  await expect(page.locator("#form-success")).toContainText(
+    "2 cards adicionados",
+  );
+  await page
+    .locator("#phrase-dialog")
+    .getByRole("button", { name: "Cancelar", exact: true })
+    .click();
+  await expect(page.locator(".phrase-row")).toHaveCount(2);
+  await expect(page.locator(".reverse-badge")).toHaveCount(1);
+  const items = await page.request
+    .get(`${base}/phrases`, { headers })
+    .then((r) => r.json())
+    .then((data) => data.items);
+  const forward = items.find((item) => !item.card.reverse),
+    reverse = items.find((item) => item.card.reverse);
+  expect(forward.note.id).toBe(reverse.note.id);
+  expect(await page.locator(".phrase-question").allTextContents()).toEqual(
+    expect.arrayContaining(["Good morning.", "Bom dia."]),
+  );
+  await page.request.patch(`${base}/cards/${forward.card.id}/suspension`, {
+    headers,
+    data: { suspended: true },
+  });
+  await page.goto("/");
+  await page.locator("#start-button").click();
+  await expect(page.locator("#study-direction")).toBeVisible();
+  await expect(page.locator("#question")).toBeVisible();
+  await expect(page.locator("#question")).toHaveText("Bom dia.");
+  await expect(page.locator("#question-mask")).toBeHidden();
+  await expect(page.locator("#answer")).toBeHidden();
+  await expect(page.locator("#explanation")).toBeHidden();
+  await expect(page.locator("#audio-button")).toBeDisabled();
+  await expect(page.locator("#listen-mode")).toBeDisabled();
+  await page.locator("#reveal-button").click();
+  await expect(page.locator("#answer")).toHaveText("Good morning.");
+  await expect(page.locator("#explanation")).toHaveText("A morning greeting.");
+  await expect(page.locator("#audio-button")).toBeEnabled();
+  await page.locator('[data-rating="easy"]').click();
+  await expect(page.locator("#completion")).toBeVisible();
+  const reviewed = await page.request
+    .get(`${base}/cards/${reverse.card.id}`, { headers })
+    .then((r) => r.json());
+  const untouched = await page.request
+    .get(`${base}/cards/${forward.card.id}`, { headers })
+    .then((r) => r.json());
+  expect(reviewed.version).toBe(1);
+  expect(untouched.version).toBe(0);
+  await page.goto("/frases");
+  await page
+    .locator(".phrase-row")
+    .filter({ hasText: "Reverso" })
+    .getByRole("button", { name: "Editar", exact: true })
+    .click();
+  await expect(page.locator("#edit-reverse")).toBeVisible();
+  await expect(page.locator("#edit-question")).toHaveValue("Good morning.");
+  await page.locator("#edit-question").fill("Good evening.");
+  await page.locator("#edit-answer").fill("Boa noite.");
+  await page.locator("#save-edit").click();
+  await expect(page.locator("#edit-dialog")).toBeHidden();
+  await expect(
+    page.locator(".phrase-question").filter({ hasText: "Good evening." }),
+  ).toHaveCount(1);
+  await expect(
+    page.locator(".phrase-question").filter({ hasText: "Boa noite." }),
+  ).toHaveCount(1);
+  expect(errors).toEqual([]);
+});

@@ -69,11 +69,15 @@ def validate_profile(folder):
         model = collection.models.by_name("Mnemo Phrase")
         if not model:
             raise ValueError("Not a Mnemo collection")
-        if (
-            not {"Question", "Answer", "Audio", "ExternalId"}.issubset(
-                collection.models.field_map(model)
+        if not {"Question", "Answer", "Audio", "ExternalId"}.issubset(
+            collection.models.field_map(model)
+        ) or not (
+            len(model["tmpls"]) == 1
+            or (
+                len(model["tmpls"]) == 2
+                and "AddReverse" in collection.models.field_map(model)
+                and model["tmpls"][1]["name"] == "Reverse"
             )
-            or len(model["tmpls"]) != 1
         ):
             raise ValueError("Unsupported note type")
         if collection.db.scalar("PRAGMA integrity_check") != "ok":

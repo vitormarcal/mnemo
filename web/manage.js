@@ -11,6 +11,7 @@ function managementCanClose(id) {
 }
 function openEdit(phrase) {
   editingPhrase = phrase;
+  $("edit-reverse").hidden = !phrase.note.reverse_enabled;
   storySourceLink($("edit-source"), phrase.note.source);
   $("edit-question").value = phrase.note.content.question;
   $("edit-answer").value = phrase.note.content.answer;
@@ -56,7 +57,9 @@ $("edit-form").addEventListener("submit", (event) => {
 $("delete-phrase").addEventListener("click", () => {
   if (
     !confirm(
-      "Excluir esta frase e seu histórico? Um backup completo será criado antes.",
+      editingPhrase.note.reverse_enabled
+        ? "Excluir os cards original e reverso e seus históricos? Um backup completo será criado antes."
+        : "Excluir esta frase e seu histórico? Um backup completo será criado antes.",
     )
   )
     return;

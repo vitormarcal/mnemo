@@ -191,6 +191,27 @@ class Profile:
         if fresh or self.col.is_empty():
             configure_anki(self.col, self.root_deck)
         self.model = self.col.models.by_name("Mnemo Phrase")
+        changed = False
+        if "AddReverse" not in self.col.models.field_map(self.model):
+            self.col.models.add_field(
+                self.model, self.col.models.new_field("AddReverse")
+            )
+            changed = True
+        if not any(template["name"] == "Reverse" for template in self.model["tmpls"]):
+            template = self.col.models.new_template("Reverse")
+            template["qfmt"] = (
+                '{{#AddReverse}}<div class="mnemo-reverse-front">{{Answer}}</div>{{/AddReverse}}<style>.mnemo-reverse-front [data-mnemo-explanation]{display:none}</style>'
+            )
+            template["afmt"] = "{{FrontSide}}<hr id=answer>{{Audio}}<br>{{Question}}"
+            self.col.models.add_template(self.model, template)
+            changed = True
+        if changed:
+            self.col.models.save(self.model)
+        self.reverse_ord = next(
+            index
+            for index, template in enumerate(self.model["tmpls"])
+            if template["name"] == "Reverse"
+        )
         self.library = PhraseLibrary(self.col, self.model)
         self.playlist = Playlist(self)
         self.audio_library = AudioLibrary(self, folder)
@@ -340,6 +361,7 @@ class Profile:
             due = time.time()
         return {
             "id": str(card.id),
+            "reverse": card.ord == self.reverse_ord,
             "note_id": str(card.nid),
             "deck_id": str(card.did),
             "version": card.reps,
@@ -427,6 +449,7 @@ class Profile:
         ).fetchone()
         return {
             "source": dict(source) if source else None,
+            "reverse_enabled": bool(note["AddReverse"].strip()),
             "id": str(note.id),
             "content": {
                 "question": field_text(self.col, note["Question"]),
@@ -539,10 +562,13 @@ class Profile:
         explanation=None,
         source_audio_id=None,
         source_clip=None,
+        reverse=False,
     ):
         question = valid_text(question, "question", 2000, multiline=True)
         answer = valid_text(answer, "answer", 2000, multiline=True)
         explanation = valid_explanation(explanation)
+        if type(reverse) is not bool:
+            raise Error(422, "validation_error", "reverse must be a boolean")
         if source_audio_id is not None:
             self.audio_library.item(source_audio_id)
         if source_clip is not None:
@@ -583,6 +609,7 @@ class Profile:
         explanation=None,
         source_audio_id=None,
         source_clip=None,
+        reverse=False,
     ):
         prepared = self.prepare_phrase(
             question,
@@ -592,6 +619,7 @@ class Profile:
             explanation,
             source_audio_id,
             source_clip,
+            reverse,
         )
         question, answer, external_id = (
             prepared["question"],
@@ -619,6 +647,7 @@ class Profile:
                 html.escape(question),
                 write_answer(answer, prepared["explanation"]),
             )
+            note["AddReverse"] = "1" if reverse else ""
             note["ExternalId"] = html.escape(external_id or "")
             note["Audio"] = f"[sound:{filename}]" if filename else ""
             self.col.add_note(note, did)

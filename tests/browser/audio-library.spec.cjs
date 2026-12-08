@@ -679,6 +679,7 @@ test("a selected story sentence can use a precisely marked original audio clip",
   });
   await page.locator("#transcript-create-card").click();
   await page.locator("#phrase-answer").fill("Uma pequena história.");
+  await page.locator("#phrase-reverse").check();
   await page.locator("#story-clip-enabled").check();
   await expect(page.locator("#story-clip-controls")).toBeEnabled();
   await expect(page.locator("#generate-audio")).toBeDisabled();
@@ -756,6 +757,7 @@ test("a selected story sentence can use a precisely marked original audio clip",
   const response = await saved;
   expect(response.status()).toBe(201);
   const card = await response.json();
+  expect(card.note.reverse_enabled).toBe(true);
   await expect(page.locator("#phrase-dialog")).not.toBeVisible();
   const audio = await page.request.get(`${base}/notes/${card.note.id}/audio`, {
     headers,

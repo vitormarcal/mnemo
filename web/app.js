@@ -235,13 +235,17 @@ function phraseContent(phrase) {
   return {
     question:
       typeof content.question === "string"
-        ? content.question
+        ? phrase.card.reverse
+          ? content.answer
+          : content.question
         : "Conteúdo sem pergunta",
     explanation:
       typeof content.explanation === "string" ? content.explanation : "",
     answer:
       typeof content.answer === "string"
-        ? content.answer
+        ? phrase.card.reverse
+          ? content.question
+          : content.answer
         : "Este item não tem uma resposta em texto.",
   };
 }
@@ -256,6 +260,8 @@ function renderLibrary(items) {
       element("p", "phrase-question", content.question),
       element("p", "phrase-answer", content.answer),
     );
+    if (phrase.card.reverse)
+      text.append(element("span", "reverse-badge", "Reverso"));
     if (phrase.note.source) {
       const source = element("p", "field-help");
       storySourceLink(source, phrase.note.source);
@@ -302,7 +308,13 @@ function renderLibrary(items) {
     const audioAction = element(
       "button",
       "text-button phrase-audio-action",
-      phrase.note.content.audio_url ? "Trocar áudio" : "Gerar áudio",
+      phrase.card.reverse
+        ? phrase.note.content.audio_url
+          ? "Trocar áudio da resposta"
+          : "Gerar áudio da resposta"
+        : phrase.note.content.audio_url
+          ? "Trocar áudio"
+          : "Gerar áudio",
     );
     audioAction.type = "button";
     audioAction.addEventListener("click", () =>
@@ -476,8 +488,11 @@ function renderPrompt() {
   if (!phrase) return;
   const content = phraseContent(phrase);
   $("question").textContent = content.question;
-  $("question").hidden = !state.revealed && state.mode === "listen";
-  $("question-mask").hidden = state.revealed || state.mode === "read";
+  const reverse = Boolean(phrase.card.reverse);
+  $("study-direction").hidden = !reverse;
+  $("question").hidden = !reverse && !state.revealed && state.mode === "listen";
+  $("question-mask").hidden =
+    reverse || state.revealed || state.mode === "read";
   $("question-mask").replaceChildren(
     ...content.question
       .split(/\s+/)
@@ -499,18 +514,28 @@ function renderPrompt() {
   $("explanation").hidden = !state.revealed || !content.explanation;
   $("reveal-button").hidden = state.revealed;
   $("ratings").hidden = !state.revealed;
-  $("listen-mode").classList.toggle("active", state.mode === "listen");
-  $("listen-mode").setAttribute("aria-pressed", state.mode === "listen");
-  $("read-mode").classList.toggle("active", state.mode === "read");
-  $("read-mode").setAttribute("aria-pressed", state.mode === "read");
+  $("listen-mode").classList.toggle(
+    "active",
+    !reverse && state.mode === "listen",
+  );
+  $("listen-mode").setAttribute(
+    "aria-pressed",
+    !reverse && state.mode === "listen",
+  );
+  $("read-mode").classList.toggle("active", reverse || state.mode === "read");
+  $("read-mode").setAttribute("aria-pressed", reverse || state.mode === "read");
   const hasAudio = Boolean(phrase.note.content.audio_url);
-  $("audio-button").disabled = !canSpeak && !hasAudio;
-  $("listen-mode").disabled = !canSpeak && !hasAudio;
-  $("audio-button").title = hasAudio
-    ? "Reproduzir áudio anexado (R)"
-    : canSpeak
-      ? "Ouvir frase (R)"
-      : "Seu navegador não oferece leitura em voz alta";
+  $("audio-button").disabled =
+    (reverse && !state.revealed) || (!canSpeak && !hasAudio);
+  $("listen-mode").disabled = reverse || (!canSpeak && !hasAudio);
+  $("audio-button").title =
+    reverse && !state.revealed
+      ? "O áudio da resposta estará disponível após revelar"
+      : hasAudio
+        ? "Reproduzir áudio anexado (R)"
+        : canSpeak
+          ? "Ouvir frase (R)"
+          : "Seu navegador não oferece leitura em voz alta";
 }
 
 function renderUndo() {
@@ -810,6 +835,7 @@ async function submitRating(rating) {
 async function speak() {
   if (state.screen !== "study") return;
   const phrase = state.queue[0];
+  if (phrase.card.reverse && !state.revealed) return;
   if (phrase.note.content.audio_url) {
     const token = state.token;
     const load = ++state.audioLoad;
@@ -849,8 +875,7 @@ async function speak() {
   }
   if (!canSpeak) return;
   speechSynthesis.cancel();
-  const content = phraseContent(state.queue[0]);
-  const utterance = new SpeechSynthesisUtterance(content.question);
+  const utterance = new SpeechSynthesisUtterance(phrase.note.content.question);
   utterance.lang = "en-US";
   utterance.rate = 0.9;
   const voice = speechSynthesis
@@ -1389,6 +1414,7 @@ $("phrase-form").addEventListener("submit", async (event) => {
   if ($("save-phrase").disabled) return;
   const story = phraseStorySource;
   const values = new FormData(event.currentTarget);
+  values.set("reverse", JSON.stringify($("phrase-reverse").checked));
   if (story) values.set("source_audio_id", story.audio_id);
   const question = values.get("question").trim();
   const answer = values.get("answer").trim();
@@ -1454,7 +1480,12 @@ $("phrase-form").addEventListener("submit", async (event) => {
       )
     )
       $("phrase-deck").value = chosenDeck;
-    notice("form-success", "Frase adicionada.");
+    notice(
+      "form-success",
+      created.note.reverse_enabled
+        ? "2 cards adicionados: original e reverso."
+        : "Frase adicionada.",
+    );
   } catch (error) {
     if (error.code === "duplicate_phrase") showPhraseDuplicate();
     else notice("form-error", error.message);

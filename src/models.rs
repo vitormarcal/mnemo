@@ -12,6 +12,7 @@ pub enum CardState {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct Card {
+    pub reverse: bool,
     /// Native Anki card ID, represented as a string to preserve integer precision.
     pub id: String,
     pub note_id: String,
@@ -43,6 +44,7 @@ pub struct StorySource {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct Note {
+    pub reverse_enabled: bool,
     pub source: Option<StorySource>,
     pub revision: String,
     pub id: String,
@@ -143,6 +145,8 @@ pub struct SourceClip {
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewPhrase {
+    #[serde(default)]
+    pub reverse: bool,
     pub source_clip: Option<SourceClip>,
     pub source_audio_id: Option<String>,
     pub explanation: Option<String>,

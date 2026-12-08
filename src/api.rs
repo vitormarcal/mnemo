@@ -356,6 +356,7 @@ pub async fn check_phrase(
 #[derive(utoipa::ToSchema)]
 #[allow(dead_code)]
 pub struct MultipartPhrase {
+    reverse: Option<bool>,
     /// JSON string with start and end in seconds.
     source_clip: Option<String>,
     /// Optional source story from this learner's audio library.
@@ -427,6 +428,7 @@ pub async fn upload_phrase(
                 );
             }
         } else if [
+            "reverse",
             "source_clip",
             "source_audio_id",
             "question",
@@ -447,7 +449,7 @@ pub async fn upload_phrase(
             }
             fields.insert(
                 name.clone(),
-                if name == "speech" || name == "source_clip" {
+                if name == "speech" || name == "source_clip" || name == "reverse" {
                     serde_json::from_str(&text)
                         .map_err(|_| ApiError::validation("Invalid speech JSON"))?
                 } else if ["deck_id", "external_id"].contains(&name.as_str()) && text.is_empty() {
