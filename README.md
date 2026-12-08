@@ -193,8 +193,12 @@ história. O último baralho usado nesse fluxo é lembrado por perfil.
 A validação de duplicatas é a mesma da criação normal.
 
 Para usar a narração original no card, marque **Usar trecho da história**.
-O player do formulário permite ouvir e marcar início/fim na posição atual,
-editar os tempos em segundos e ajustar cada limite em 0,1 segundo.
+O player do formulário destaca a seleção entre dois marcadores arrastáveis de
+início e fim. Arraste os marcadores no player, use as setas do teclado ou os
+botões de ajuste de 0,1 segundo. Os horários ficam visíveis, sem campos de
+digitação. Também é possível marcar a posição atual enquanto ouve.
+Histórias longas abrem com a seleção ampliada; **Ver áudio inteiro** alterna
+para a linha do tempo completa.
 **Ouvir trecho** reproduz apenas o intervalo selecionado. A posição da história
 é sugerida como início; o fim começa cinco segundos depois, limitado à duração.
 O intervalo só é confirmado quando você salva o card.

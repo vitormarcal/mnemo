@@ -683,17 +683,53 @@ test("a selected story sentence can use a precisely marked original audio clip",
   await expect(page.locator("#story-clip-controls")).toBeEnabled();
   await expect(page.locator("#generate-audio")).toBeDisabled();
   await expect(page.locator("#phrase-audio")).toBeDisabled();
-  await page.locator("#story-clip-end").fill("0");
-  await page.locator("#save-phrase").click();
-  await expect(page.locator("#form-error")).toContainText(
-    "início menor que o fim",
+  await expect(
+    page.getByRole("slider", { name: "Início do trecho", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("slider", { name: "Fim do trecho", exact: true }),
+  ).toBeVisible();
+  await page.locator("#story-clip-timeline").scrollIntoViewIfNeeded();
+  const timeline = await page.locator("#story-clip-timeline").boundingBox();
+  for (const [edge, time] of [
+    ["start", 1],
+    ["end", 3],
+  ]) {
+    const handle = await page.locator("#story-clip-pin-" + edge).boundingBox();
+    await page.mouse.move(
+      handle.x + handle.width / 2,
+      handle.y + handle.height / 2,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      timeline.x + 16 + ((timeline.width - 32) * time) / 12,
+      handle.y + handle.height / 2,
+      { steps: 8 },
+    );
+    await page.mouse.up();
+    await expect(page.locator("#story-clip-pin-" + edge)).toHaveAttribute(
+      "aria-valuenow",
+      String(time),
+    );
+  }
+  await page.locator("#story-clip-pin-end").focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.locator("#story-clip-end")).toHaveText("0:02.9");
+  await page.keyboard.press("Home");
+  expect(
+    Number(
+      await page.locator("#story-clip-pin-end").getAttribute("aria-valuenow"),
+    ),
+  ).toBeGreaterThan(
+    Number(
+      await page.locator("#story-clip-pin-start").getAttribute("aria-valuenow"),
+    ),
   );
-  await expect(page.locator("#phrase-dialog")).toBeVisible();
   await page.locator("#story-clip-audio").evaluate((a) => {
     a.currentTime = 1;
   });
   await page.locator("#story-clip-mark-start").click();
-  await expect(page.locator("#story-clip-start")).toHaveValue("1.0");
+  await expect(page.locator("#story-clip-start")).toHaveText("0:01.0");
   await page.locator("#story-clip-audio").evaluate((a) => {
     a.currentTime = 2.2;
   });
@@ -701,7 +737,7 @@ test("a selected story sentence can use a precisely marked original audio clip",
   await page
     .getByRole("button", { name: "Antecipar fim em 0,1 segundo", exact: true })
     .click();
-  await expect(page.locator("#story-clip-end")).toHaveValue("2.1");
+  await expect(page.locator("#story-clip-end")).toHaveText("0:02.1");
   await page.locator("#story-clip-preview").click();
   await expect
     .poll(() => page.locator("#story-clip-audio").evaluate((a) => !a.paused))
@@ -747,6 +783,82 @@ test("a selected story sentence can use a precisely marked original audio clip",
     { headers },
   );
   expect(await preserved.body()).toEqual(original);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+});
+
+test("trim pins support touch dragging and zoom on long stories", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { base, headers } = await open(page);
+  await page.request.post(`${base}/audio-library/upload`, {
+    headers,
+    multipart: {
+      audio: { name: "long.wav", mimeType: "audio/wav", buffer: wav(90) },
+      title: "Long story",
+      transcript: "Touch to select this sentence.",
+    },
+  });
+  await library(page);
+  await page.locator("#playlist-transcript-toggle").click();
+  await page.locator("#playlist-transcript-text").evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(range);
+  });
+  await page.locator("#transcript-create-card").click();
+  await page.locator("#story-clip-enabled").check();
+  await expect(page.locator("#story-clip-controls")).toBeEnabled();
+  await expect(page.locator("#story-clip-view-end")).toHaveText("0:20.0");
+  await page.locator("#story-clip-zoom").click();
+  await expect(page.locator("#story-clip-view-end")).toHaveText("1:30.0");
+  await page.locator("#story-clip-zoom").click();
+  await expect(page.locator("#story-clip-view-end")).toHaveText("0:20.0");
+  await page.locator("#story-clip-timeline").scrollIntoViewIfNeeded();
+  const session = await page.context().newCDPSession(page);
+  await session.send("Emulation.setTouchEmulationEnabled", {
+    enabled: true,
+    maxTouchPoints: 1,
+  });
+  const timeline = await page.locator("#story-clip-timeline").boundingBox();
+  for (const [edge, time] of [
+    ["start", 1],
+    ["end", 6],
+  ]) {
+    const pin = await page.locator("#story-clip-pin-" + edge).boundingBox();
+    const startX = pin.x + pin.width / 2,
+      y = pin.y + pin.height / 2;
+    const endX = timeline.x + 16 + ((timeline.width - 32) * time) / 20;
+    await session.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: startX, y, id: 1 }],
+    });
+    for (let step = 1; step <= 8; step++)
+      await session.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: startX + ((endX - startX) * step) / 8, y, id: 1 }],
+      });
+    await session.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+    await expect(page.locator("#story-clip-pin-" + edge)).toHaveAttribute(
+      "aria-valuenow",
+      String(time),
+    );
+  }
+  await page
+    .getByRole("button", { name: "Adiar fim em 0,1 segundo", exact: true })
+    .click();
+  await expect(page.locator("#story-clip-end")).toHaveText("0:06.1");
+  await page
+    .locator("#story-clip-section")
+    .screenshot({ path: "/tmp/mnemo-trim-mobile.png" });
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,

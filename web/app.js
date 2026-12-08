@@ -969,6 +969,199 @@ let clipObjectUrl = null,
   clipPreviewEpoch = 0,
   clipLoadGeneration = 0;
 const clipPlayer = $("story-clip-audio");
+let clipBounds = { start: 0, end: 0 },
+  clipView = { start: 0, end: 0 };
+function clipTime(seconds) {
+  const tenths = Math.max(0, Math.round(seconds * 10));
+  return `${Math.floor(tenths / 600)}:${String(Math.floor(tenths / 10) % 60).padStart(2, "0")}.${tenths % 10}`;
+}
+function clipPercent(time) {
+  return Math.max(
+    0,
+    Math.min(
+      100,
+      ((time - clipView.start) / (clipView.end - clipView.start)) * 100,
+    ),
+  );
+}
+function updateClipPlayhead() {
+  if (!Number.isFinite(clipPlayer.duration)) return;
+  $("story-clip-clock").textContent =
+    `${clipTime(clipPlayer.currentTime)} / ${clipTime(clipPlayer.duration)}`;
+  $("story-clip-play").textContent = clipPlayer.paused
+    ? "Reproduzir"
+    : "Pausar";
+  $("story-clip-playhead").hidden =
+    clipPlayer.currentTime < clipView.start ||
+    clipPlayer.currentTime > clipView.end;
+  $("story-clip-playhead").style.left =
+    `${clipPercent(clipPlayer.currentTime)}%`;
+  $("story-clip-seek").setAttribute(
+    "aria-valuenow",
+    String(clipPlayer.currentTime),
+  );
+  $("story-clip-seek").setAttribute(
+    "aria-valuemax",
+    String(clipPlayer.duration),
+  );
+  $("story-clip-seek").setAttribute(
+    "aria-valuetext",
+    clipTime(clipPlayer.currentTime),
+  );
+}
+function renderClipTimeline() {
+  const { start, end } = clipBounds;
+  const duration = clipPlayer.duration;
+  if (!Number.isFinite(duration) || clipView.end <= clipView.start) return;
+  for (const edge of ["start", "end"]) {
+    const pin = $("story-clip-pin-" + edge);
+    pin.style.left = `calc(${clipPercent(clipBounds[edge])}% + ${16 - clipPercent(clipBounds[edge]) * 0.32}px)`;
+    pin.setAttribute("aria-valuenow", String(clipBounds[edge]));
+    pin.setAttribute("aria-valuetext", clipTime(clipBounds[edge]));
+    pin.setAttribute(
+      "aria-valuemin",
+      String(edge === "start" ? 0 : start + 0.1),
+    );
+    pin.setAttribute(
+      "aria-valuemax",
+      String(edge === "start" ? end - 0.1 : duration),
+    );
+    $("story-clip-" + edge).value = clipTime(clipBounds[edge]);
+  }
+  $("story-clip-selection").style.left = `${clipPercent(start)}%`;
+  $("story-clip-selection").style.width =
+    `${clipPercent(end) - clipPercent(start)}%`;
+  $("story-clip-view-start").textContent = clipTime(clipView.start);
+  $("story-clip-view-end").textContent = clipTime(clipView.end);
+  $("story-clip-zoom").textContent =
+    clipView.end - clipView.start < duration - 0.1
+      ? "Ver áudio inteiro"
+      : "Ampliar seleção";
+  $("story-clip-zoom").hidden = duration <= 20;
+  updateClipPlayhead();
+}
+function focusClipSelection() {
+  const duration = clipPlayer.duration;
+  const width = Math.min(
+    duration,
+    Math.max(20, (clipBounds.end - clipBounds.start) * 4),
+  );
+  clipView.start = Math.max(
+    0,
+    Math.min(duration - width, clipBounds.start - width / 4),
+  );
+  clipView.end = clipView.start + width;
+  renderClipTimeline();
+}
+function setClipBoundary(edge, value) {
+  const duration = clipPlayer.duration;
+  if (!Number.isFinite(duration) || !Number.isFinite(value)) return;
+  const gap = Math.min(0.1, duration);
+  const rounded = Math.round(value * 10) / 10;
+  clipBounds[edge] =
+    edge === "start"
+      ? Math.max(0, Math.min(clipBounds.end - gap, rounded))
+      : Math.min(duration, Math.max(clipBounds.start + gap, rounded));
+  if (clipBounds[edge] < clipView.start || clipBounds[edge] > clipView.end)
+    focusClipSelection();
+  updateClipSummary();
+}
+function clipTimeAtPointer(event) {
+  const rect = $("story-clip-timeline").getBoundingClientRect();
+  const fraction = Math.max(
+    0,
+    Math.min(1, (event.clientX - rect.left - 16) / (rect.width - 32)),
+  );
+  return clipView.start + fraction * (clipView.end - clipView.start);
+}
+for (const edge of ["start", "end"]) {
+  const pin = $("story-clip-pin-" + edge);
+  pin.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || $("story-clip-controls").disabled) return;
+    event.preventDefault();
+    pin.focus({ preventScroll: true });
+    pin.setPointerCapture(event.pointerId);
+    stopClipPreview();
+  });
+  pin.addEventListener("pointermove", (event) => {
+    if (pin.hasPointerCapture(event.pointerId))
+      setClipBoundary(edge, clipTimeAtPointer(event));
+  });
+  const release = (event) => {
+    if (pin.hasPointerCapture(event.pointerId))
+      pin.releasePointerCapture(event.pointerId);
+  };
+  pin.addEventListener("pointerup", release);
+  pin.addEventListener("pointercancel", release);
+  pin.addEventListener("keydown", (event) => {
+    const delta = {
+      ArrowLeft: -0.1,
+      ArrowDown: -0.1,
+      ArrowRight: 0.1,
+      ArrowUp: 0.1,
+      PageDown: -1,
+      PageUp: 1,
+    }[event.key];
+    if (delta === undefined && !["Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    setClipBoundary(
+      edge,
+      event.key === "Home"
+        ? 0
+        : event.key === "End"
+          ? clipPlayer.duration
+          : clipBounds[edge] + delta,
+    );
+  });
+}
+$("story-clip-seek").addEventListener("pointerdown", (event) => {
+  if (event.button !== 0 || $("story-clip-controls").disabled) return;
+  stopClipPreview();
+  clipPlayer.currentTime = clipTimeAtPointer(event);
+  updateClipPlayhead();
+});
+$("story-clip-seek").addEventListener("keydown", (event) => {
+  if (
+    $("story-clip-controls").disabled ||
+    !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)
+  )
+    return;
+  event.preventDefault();
+  stopClipPreview();
+  clipPlayer.currentTime =
+    event.key === "Home"
+      ? clipView.start
+      : event.key === "End"
+        ? clipView.end
+        : Math.max(
+            0,
+            Math.min(
+              clipPlayer.duration,
+              clipPlayer.currentTime + (event.key === "ArrowLeft" ? -1 : 1),
+            ),
+          );
+  updateClipPlayhead();
+});
+$("story-clip-play").addEventListener("click", async () => {
+  if (!clipPlayer.paused) {
+    stopClipPreview();
+    return;
+  }
+  try {
+    await clipPlayer.play();
+  } catch {
+    notice("story-clip-error", "Não foi possível reproduzir o áudio.");
+  }
+});
+$("story-clip-zoom").addEventListener("click", () => {
+  if (clipView.end - clipView.start < clipPlayer.duration - 0.1) {
+    clipView = { start: 0, end: clipPlayer.duration };
+    renderClipTimeline();
+  } else focusClipSelection();
+});
+for (const event of ["timeupdate", "play", "pause", "seeked"])
+  clipPlayer.addEventListener(event, updateClipPlayhead);
+
 function stopClipPreview() {
   clipPreviewEpoch++;
   clearTimeout(clipPreviewTimer);
@@ -992,8 +1185,7 @@ function clearStoryClip() {
   notice("story-clip-error", "");
 }
 function storyClipValues() {
-  const start = $("story-clip-start").valueAsNumber;
-  const end = $("story-clip-end").valueAsNumber;
+  const { start, end } = clipBounds;
   const duration = clipPlayer.duration;
   if (
     !Number.isFinite(start) ||
@@ -1009,6 +1201,7 @@ function storyClipValues() {
   return { start, end };
 }
 function updateClipSummary() {
+  renderClipTimeline();
   if (clipPreviewing) stopClipPreview();
   try {
     const { start, end } = storyClipValues();
@@ -1069,15 +1262,15 @@ clipPlayer.addEventListener("loadedmetadata", () => {
     0,
     Math.min(phraseStorySource.position || 0, duration - 0.1),
   );
-  $("story-clip-start").value = (Math.floor(start * 10) / 10).toFixed(1);
-  $("story-clip-end").value = (
-    Math.floor(Math.min(duration, start + 5) * 10) / 10
-  ).toFixed(1);
-  $("story-clip-start").max = String(duration);
-  $("story-clip-end").max = String(duration);
+  clipBounds = {
+    start: Math.floor(start * 10) / 10,
+    end: Math.floor(Math.min(duration, start + 5) * 10) / 10 || duration,
+  };
+  focusClipSelection();
   clipPlayer.currentTime = start;
   $("story-clip-controls").disabled = false;
   updateClipSummary();
+  $("story-clip-editor").scrollIntoView({ block: "nearest" });
 });
 clipPlayer.addEventListener("error", () => {
   if (phraseStorySource && clipPlayer.getAttribute("src")) {
@@ -1090,23 +1283,14 @@ clipPlayer.addEventListener("error", () => {
   }
 });
 for (const edge of ["start", "end"]) {
-  $("story-clip-" + edge).addEventListener("input", updateClipSummary);
   $("story-clip-mark-" + edge).addEventListener("click", () => {
-    $("story-clip-" + edge).value = clipPlayer.currentTime.toFixed(1);
-    updateClipSummary();
+    setClipBoundary(edge, clipPlayer.currentTime);
   });
 }
 for (const button of document.querySelectorAll("[data-clip-edge]"))
   button.addEventListener("click", () => {
-    const input = $("story-clip-" + button.dataset.clipEdge);
-    input.value = Math.max(
-      0,
-      Math.min(
-        clipPlayer.duration,
-        input.valueAsNumber + Number(button.dataset.clipStep),
-      ),
-    ).toFixed(1);
-    updateClipSummary();
+    const edge = button.dataset.clipEdge;
+    setClipBoundary(edge, clipBounds[edge] + Number(button.dataset.clipStep));
   });
 $("story-clip-preview").addEventListener("click", async () => {
   try {
@@ -1126,10 +1310,7 @@ $("story-clip-preview").addEventListener("click", async () => {
   }
 });
 clipPlayer.addEventListener("timeupdate", () => {
-  if (
-    clipPreviewing &&
-    clipPlayer.currentTime >= $("story-clip-end").valueAsNumber
-  )
+  if (clipPreviewing && clipPlayer.currentTime >= clipBounds.end)
     stopClipPreview();
 });
 function storySourceLink(container, source) {

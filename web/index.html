@@ -888,16 +888,6 @@
             placeholder="Tradução ou resposta"
             required
           ></textarea>
-          <label for="phrase-explanation"
-            >Explicação <span class="optional">(opcional)</span></label
-          >
-          <textarea
-            id="phrase-explanation"
-            name="explanation"
-            rows="4"
-            maxlength="2000"
-            placeholder="Vocabulário, contexto ou uma dica para lembrar"
-          ></textarea>
           <section
             id="story-clip-section"
             hidden
@@ -908,21 +898,82 @@
               história</label
             >
             <p class="field-help">
-              Marque o início e o fim enquanto ouve. O trecho será anexado ao
-              card ao salvar.
+              Arraste os marcadores de início e fim no player. A área destacada
+              será o áudio do card.
             </p>
             <div id="story-clip-editor" hidden>
-              <audio id="story-clip-audio" controls preload="metadata"></audio>
+              <audio id="story-clip-audio" preload="metadata" hidden></audio>
               <fieldset id="story-clip-controls" class="plain-fields" disabled>
+                <div class="story-clip-player-bar">
+                  <button
+                    id="story-clip-play"
+                    type="button"
+                    class="button secondary"
+                  >
+                    Reproduzir
+                  </button>
+                  <span id="story-clip-clock" aria-live="off"></span>
+                  <button
+                    id="story-clip-zoom"
+                    type="button"
+                    class="text-button"
+                  >
+                    Ver áudio inteiro
+                  </button>
+                </div>
+                <div
+                  id="story-clip-timeline"
+                  class="story-clip-timeline"
+                  aria-label="Seleção do trecho"
+                >
+                  <div
+                    id="story-clip-seek"
+                    role="slider"
+                    tabindex="0"
+                    aria-label="Posição no áudio"
+                    aria-valuemin="0"
+                    aria-valuemax="0"
+                    aria-valuenow="0"
+                  >
+                    <div class="story-clip-track">
+                      <div id="story-clip-selection"></div>
+                      <span id="story-clip-playhead"></span>
+                    </div>
+                  </div>
+                  <button
+                    id="story-clip-pin-start"
+                    type="button"
+                    role="slider"
+                    aria-label="Início do trecho"
+                    aria-valuemin="0"
+                    aria-valuemax="0"
+                    aria-valuenow="0"
+                    class="story-clip-pin"
+                  >
+                    I
+                  </button>
+                  <button
+                    id="story-clip-pin-end"
+                    type="button"
+                    role="slider"
+                    aria-label="Fim do trecho"
+                    aria-valuemin="0"
+                    aria-valuemax="0"
+                    aria-valuenow="0"
+                    class="story-clip-pin"
+                  >
+                    F
+                  </button>
+                </div>
+                <div class="story-clip-ruler" aria-hidden="true">
+                  <span id="story-clip-view-start"></span
+                  ><span id="story-clip-view-end"></span>
+                </div>
                 <div class="story-clip-boundaries">
                   <div>
-                    <label for="story-clip-start">Início (segundos)</label>
-                    <input
-                      id="story-clip-start"
-                      type="number"
-                      min="0"
-                      step="0.1"
-                    />
+                    <div class="story-clip-boundary-label">
+                      Início <output id="story-clip-start"></output>
+                    </div>
                     <button
                       id="story-clip-mark-start"
                       type="button"
@@ -950,13 +1001,9 @@
                     </div>
                   </div>
                   <div>
-                    <label for="story-clip-end">Fim (segundos)</label>
-                    <input
-                      id="story-clip-end"
-                      type="number"
-                      min="0"
-                      step="0.1"
-                    />
+                    <div class="story-clip-boundary-label">
+                      Fim <output id="story-clip-end"></output>
+                    </div>
                     <button
                       id="story-clip-mark-end"
                       type="button"
@@ -1001,6 +1048,16 @@
               hidden
             ></p>
           </section>
+          <label for="phrase-explanation"
+            >Explicação <span class="optional">(opcional)</span></label
+          >
+          <textarea
+            id="phrase-explanation"
+            name="explanation"
+            rows="4"
+            maxlength="2000"
+            placeholder="Vocabulário, contexto ou uma dica para lembrar"
+          ></textarea>
           <label class="checkbox-label"
             ><input id="generate-audio" type="checkbox" checked /> Gerar áudio
             automaticamente</label
