@@ -17,6 +17,28 @@ function wav(seconds = 1) {
   bytes.writeUInt32LE(size, 40);
   return bytes;
 }
+async function selectTranscript(page, start, end) {
+  await page.locator("#playlist-transcript-text").evaluate(
+    (element, { start, end }) => {
+      function point(offset) {
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+        let node;
+        while ((node = walker.nextNode())) {
+          if (offset <= node.length) return [node, offset];
+          offset -= node.length;
+        }
+        throw new Error("Transcript offset outside text");
+      }
+      const range = document.createRange();
+      range.setStart(...point(start));
+      range.setEnd(...point(end));
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+    },
+    { start, end },
+  );
+}
 async function open(page) {
   const profile = randomUUID();
   await page.addInitScript((profile) => {
@@ -527,17 +549,7 @@ for (const mobile of [false, true]) {
       a.currentTime = 7;
     });
     const select = async (start, end) => {
-      await page.locator("#playlist-transcript-text").evaluate(
-        (element, { start, end }) => {
-          const range = document.createRange();
-          range.setStart(element.firstChild, start);
-          range.setEnd(element.firstChild, end);
-          const selection = window.getSelection();
-          selection.removeAllRanges();
-          selection.addRange(range);
-        },
-        { start, end },
-      );
+      await selectTranscript(page, start, end);
       await expect(page.locator("#transcript-create-card")).toBeVisible();
     };
     await select(0, 38);
@@ -572,7 +584,7 @@ for (const mobile of [false, true]) {
     expect(
       await page.locator("#playlist-audio").evaluate((a) => a.currentTime),
     ).toBeCloseTo(position, 0);
-    expect(card.note.source).toEqual({
+    expect(card.note.source).toMatchObject({
       audio_id: story.id,
       title: "The little fox",
     });
@@ -681,7 +693,7 @@ test("a selected story sentence can use a precisely marked original audio clip",
   await page.locator("#phrase-answer").fill("Uma pequena história.");
   await page.locator("#phrase-reverse").check();
   await page.locator("#story-clip-enabled").check();
-  await expect(page.locator("#story-clip-controls")).toBeEnabled();
+  await expect(page.locator("#story-clip-pin-start")).toBeEnabled();
   await expect(page.locator("#generate-audio")).toBeDisabled();
   await expect(page.locator("#phrase-audio")).toBeDisabled();
   await expect(
@@ -815,7 +827,7 @@ test("trim pins support touch dragging and zoom on long stories", async ({
   });
   await page.locator("#transcript-create-card").click();
   await page.locator("#story-clip-enabled").check();
-  await expect(page.locator("#story-clip-controls")).toBeEnabled();
+  await expect(page.locator("#story-clip-pin-start")).toBeEnabled();
   await expect(page.locator("#story-clip-view-end")).toHaveText("0:20.0");
   await page.locator("#story-clip-zoom").click();
   await expect(page.locator("#story-clip-view-end")).toHaveText("1:30.0");
@@ -867,3 +879,126 @@ test("trim pins support touch dragging and zoom on long stories", async ({
     ),
   ).toBe(true);
 });
+
+for (const end of [2, 4]) {
+  test(`saved transcript anchors highlight only the exact occurrence and replay to ${end}s`, async ({
+    page,
+  }) => {
+    const { base, headers } = await open(page);
+    const transcript = "🙂 Repeated words. Middle section. Repeated words.";
+    await page.request.post(`${base}/audio-library/upload`, {
+      headers,
+      multipart: {
+        audio: { name: "other.wav", mimeType: "audio/wav", buffer: wav(3) },
+        title: "Other story",
+      },
+    });
+    const uploaded = await page.request.post(`${base}/audio-library/upload`, {
+      headers,
+      multipart: {
+        audio: { name: "story.wav", mimeType: "audio/wav", buffer: wav(4) },
+        title: "Repeated story",
+        transcript,
+      },
+    });
+    const story = await uploaded.json();
+    await library(page);
+    await page.locator("#playlist-transcript-toggle").click();
+    const text = "Repeated words.",
+      start = transcript.lastIndexOf(text);
+    await selectTranscript(page, start, start + text.length);
+    await page.locator("#transcript-create-card").click();
+    await page.locator("#phrase-question").fill("A custom card front.");
+    await page.locator("#phrase-answer").fill("Uma frente personalizada.");
+    await page.locator("#phrase-reverse").check();
+    await page.locator("#story-clip-enabled").check();
+    await expect(page.locator("#story-clip-pin-start")).toBeEnabled();
+    await page.locator("#story-clip-pin-start").focus();
+    await page.keyboard.press("Home");
+    for (let step = 0; step < 10; step++)
+      await page.keyboard.press("ArrowRight");
+    await page.locator("#story-clip-pin-end").focus();
+    if (end === 4) await page.keyboard.press("End");
+    else {
+      await page.keyboard.press("Home");
+      for (let step = 0; step < 9; step++)
+        await page.keyboard.press("ArrowRight");
+    }
+    await expect(page.locator("#story-clip-pin-start")).toHaveAttribute(
+      "aria-valuenow",
+      "1",
+    );
+    await expect(page.locator("#story-clip-pin-end")).toHaveAttribute(
+      "aria-valuenow",
+      String(end),
+    );
+    const saved = page.waitForResponse((r) =>
+      r.url().endsWith("/phrases/upload"),
+    );
+    await page.locator("#save-phrase").click();
+    const response = await saved;
+    expect(response.status()).toBe(201);
+    const card = await response.json();
+    const anchorStart = Array.from(transcript.slice(0, start)).length;
+    expect(card.note.source.anchor).toEqual({
+      start: anchorStart,
+      end: anchorStart + text.length,
+      text,
+      version: story.transcript_version,
+    });
+    expect(card.note.source.clip).toEqual({ start: 1, end });
+    await expect(page.locator(".transcript-card-mark")).toHaveCount(1);
+    await expect(page.locator(".transcript-card-mark")).toHaveText(text);
+    expect(await page.locator("#playlist-transcript-text").textContent()).toBe(
+      transcript,
+    );
+    await page.reload();
+    await expect(page.locator("#playlist-title")).toHaveText("Repeated story");
+    await page.locator("#playlist-transcript-toggle").click();
+    await expect(page.locator(".transcript-card-mark")).toHaveCount(1);
+    await page
+      .getByRole("button", { name: "Repetição: desligada", exact: true })
+      .click();
+    await page.locator(".transcript-card-mark").click();
+    await expect
+      .poll(() =>
+        page.locator("#playlist-audio").evaluate((audio) => !audio.paused),
+      )
+      .toBe(true);
+    expect(
+      await page
+        .locator("#playlist-audio")
+        .evaluate((audio) => audio.currentTime),
+    ).toBeGreaterThanOrEqual(0.95);
+    await expect
+      .poll(
+        () => page.locator("#playlist-audio").evaluate((audio) => audio.paused),
+        { timeout: 6000 },
+      )
+      .toBe(true);
+    expect(
+      await page
+        .locator("#playlist-audio")
+        .evaluate((audio) => audio.currentTime),
+    ).toBeLessThanOrEqual(end + 0.2);
+    await expect(page.locator("#playlist-title")).toHaveText("Repeated story");
+    await expect(page.locator("#playlist-playback-status")).toContainText(
+      "Fim do trecho do card",
+    );
+    await selectTranscript(page, start, start + text.length);
+    await expect(page.locator("#transcript-play-selection")).toBeVisible();
+    await page.locator("#transcript-play-selection").click();
+    await expect
+      .poll(() =>
+        page.locator("#playlist-audio").evaluate((audio) => !audio.paused),
+      )
+      .toBe(true);
+    await expect
+      .poll(
+        () => page.locator("#playlist-audio").evaluate((audio) => audio.paused),
+        { timeout: 6000 },
+      )
+      .toBe(true);
+    await expect(page.locator("#playlist-title")).toHaveText("Repeated story");
+  });
+}

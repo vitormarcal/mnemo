@@ -60,6 +60,10 @@ pub fn routes() -> Router<AppState> {
                 .delete(crate::audio_library::delete),
         )
         .route(
+            "/learners/{learner}/audio-library/{id}/annotations",
+            get(crate::audio_library::annotations),
+        )
+        .route(
             "/learners/{learner}/audio-library/{id}/image",
             get(crate::audio_library::image),
         )
@@ -356,6 +360,8 @@ pub async fn check_phrase(
 #[derive(utoipa::ToSchema)]
 #[allow(dead_code)]
 pub struct MultipartPhrase {
+    /// JSON exact transcript selection and version.
+    source_anchor: Option<String>,
     reverse: Option<bool>,
     /// JSON string with start and end in seconds.
     source_clip: Option<String>,
@@ -429,6 +435,7 @@ pub async fn upload_phrase(
             }
         } else if [
             "reverse",
+            "source_anchor",
             "source_clip",
             "source_audio_id",
             "question",
@@ -444,14 +451,14 @@ pub async fn upload_phrase(
                 .text()
                 .await
                 .map_err(|e| ApiError::new(e.status(), "invalid_multipart", e.body_text()))?;
-            if text.chars().count() > 2000 {
+            if text.chars().count() > (if name == "source_anchor" { 16000 } else { 2000 }) {
                 return Err(ApiError::validation("Form field too long"));
             }
             fields.insert(
                 name.clone(),
-                if name == "speech" || name == "source_clip" || name == "reverse" {
+                if ["speech", "source_clip", "reverse", "source_anchor"].contains(&name.as_str()) {
                     serde_json::from_str(&text)
-                        .map_err(|_| ApiError::validation("Invalid speech JSON"))?
+                        .map_err(|_| ApiError::validation("Invalid JSON form field"))?
                 } else if ["deck_id", "external_id"].contains(&name.as_str()) && text.is_empty() {
                     Value::Null
                 } else {

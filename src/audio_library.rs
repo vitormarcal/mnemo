@@ -20,6 +20,7 @@ pub const MAX_UPLOAD: usize = 100 * 1024 * 1024;
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct AudioTrack {
     pub transcript: String,
+    pub transcript_version: String,
     pub image: String,
     pub id: String,
     pub title: String,
@@ -264,6 +265,29 @@ pub async fn item(
             .engine
             .call(
                 "audio_library_item",
+                Some(&learner),
+                json!({"audio_id": id}),
+            )
+            .await?,
+    ))
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct TranscriptAnnotation {
+    pub note_id: String,
+    pub anchor: crate::models::TranscriptAnchor,
+    pub clip: Option<crate::models::SourceClip>,
+}
+#[utoipa::path(get,path="/v1/learners/{learner}/audio-library/{id}/annotations",params(("learner"=String,Path),("id"=String,Path)),responses((status=200,body=Vec<TranscriptAnnotation>)),security(("bearer"=[])))]
+pub async fn annotations(
+    State(state): State<AppState>,
+    ApiPath((learner, id)): ApiPath<(String, String)>,
+) -> Result<Json<Vec<TranscriptAnnotation>>, ApiError> {
+    Ok(Json(
+        state
+            .engine
+            .call(
+                "audio_library_annotations",
                 Some(&learner),
                 json!({"audio_id": id}),
             )

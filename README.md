@@ -246,6 +246,32 @@ O recorte exige FFmpeg/FFprobe, incluídos na imagem Docker; em execução nativ
 instale o pacote `ffmpeg`. Falhas e intervalos inválidos preservam o formulário
 e não criam um card incompleto. O limite de áudio do card continua em 10 MB.
 
+Os trechos que já geraram cards recebem um sublinhado discreto na transcrição.
+Quando o card usa um recorte da história, toque no trecho sublinhado para
+reproduzir esse intervalo no player principal. Também é possível selecionar
+o texto e usar **Ouvir trecho**. A reprodução para no fim do intervalo e não
+avança a playlist, mesmo com repetição ligada.
+
+O vínculo guarda posições em caracteres Unicode, texto exato e versão SHA-256
+da transcrição em `source.anchor`, além dos tempos em segundos em
+`source.clip`. A referência não depende do texto editável da frente do card:
+frases repetidas são marcadas somente na ocorrência selecionada. Original e
+reverso compartilham a mesma referência. Excluir o card remove a marcação.
+Se a transcrição mudar, as referências antigas continuam no card, mas não são
+aplicadas automaticamente à nova versão para evitar marcar outra ocorrência.
+
+Cards anteriores a esse recurso não tinham posições e tempos registrados;
+o sistema não tenta adivinhá-los. Cards novos sem recorte são marcados, mas
+não oferecem reprodução de um intervalo da história.
+
+Na API de criação, `source_anchor` é opcional, com
+`{"start": 0, "end": 5, "text": "Hello", "version": "..."}`;
+no multipart, envie-o como texto JSON. Os índices são intervalos com fim
+exclusivo em pontos de código Unicode, não em unidades UTF-16. A versão está em
+`transcript_version` no áudio. Referências desatualizadas retornam 409 antes
+de criar o card. `GET /audio-library/{id}/annotations` retorna as referências
+válidas no perfil atual.
+
 O card guarda `source.audio_id` e `source.title` em metadados locais,
 separados do conteúdo do Anki. A origem aparece na biblioteca de cards,
 na edição e após revelar a resposta na revisão, com link para a história.

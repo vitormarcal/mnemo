@@ -3151,3 +3151,25 @@ body:not(.library-page) .stat {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.transcript-card-mark {
+  color: inherit;
+  background: #409d800c;
+  border-bottom: 1px dotted var(--green-dark);
+  border-radius: 2px;
+  padding: 1px 0;
+}
+.transcript-card-mark[role="button"] {
+  cursor: pointer;
+}
+.transcript-card-mark[role="button"]:hover {
+  background: #409d8022;
+}
+.transcript-card-mark:focus-visible {
+  outline: 2px solid var(--green-dark);
+  outline-offset: 2px;
+}
+#transcript-card-actions {
+  flex-wrap: wrap;
+  max-width: calc(100vw - 24px);
+}

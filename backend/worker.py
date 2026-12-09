@@ -144,6 +144,17 @@ class Profile:
                 deck_id INTEGER PRIMARY KEY, voice TEXT NOT NULL, rate INTEGER NOT NULL
             );
         """)
+        source_columns = {
+            row[1] for row in self.meta.execute("PRAGMA table_info(phrase_sources)")
+        }
+        for column in ("anchor", "clip"):
+            if column not in source_columns:
+                self.meta.execute(
+                    f"ALTER TABLE phrase_sources ADD COLUMN {column} TEXT"
+                )
+        self.meta.execute(
+            "CREATE INDEX IF NOT EXISTS phrase_sources_audio ON phrase_sources(audio_id)"
+        )
         if "invalidated" not in {
             row[1] for row in self.meta.execute("PRAGMA table_info(requests)")
         }:
@@ -445,10 +456,17 @@ class Profile:
         audio = self.audio_name(note)
         answer, explanation = read_answer(self.col, note["Answer"])
         source = self.meta.execute(
-            "SELECT audio_id,title FROM phrase_sources WHERE note_id=?", (note.id,)
+            "SELECT audio_id,title,anchor,clip FROM phrase_sources WHERE note_id=?",
+            (note.id,),
         ).fetchone()
+        origin = None
+        if source:
+            origin = {"audio_id": source["audio_id"], "title": source["title"]}
+            for key in ("anchor", "clip"):
+                if source[key] is not None:
+                    origin[key] = json.loads(source[key])
         return {
-            "source": dict(source) if source else None,
+            "source": origin,
             "reverse_enabled": bool(note["AddReverse"].strip()),
             "id": str(note.id),
             "content": {
@@ -563,6 +581,7 @@ class Profile:
         source_audio_id=None,
         source_clip=None,
         reverse=False,
+        source_anchor=None,
     ):
         question = valid_text(question, "question", 2000, multiline=True)
         answer = valid_text(answer, "answer", 2000, multiline=True)
@@ -571,6 +590,12 @@ class Profile:
             raise Error(422, "validation_error", "reverse must be a boolean")
         if source_audio_id is not None:
             self.audio_library.item(source_audio_id)
+        if source_anchor is not None:
+            if source_audio_id is None:
+                raise Error(
+                    422, "validation_error", "A história de origem é obrigatória."
+                )
+            self.audio_library.validate_anchor(source_audio_id, source_anchor)
         if source_clip is not None:
             if source_audio_id is None:
                 raise Error(
@@ -610,6 +635,7 @@ class Profile:
         source_audio_id=None,
         source_clip=None,
         reverse=False,
+        source_anchor=None,
     ):
         prepared = self.prepare_phrase(
             question,
@@ -620,6 +646,7 @@ class Profile:
             source_audio_id,
             source_clip,
             reverse,
+            source_anchor,
         )
         question, answer, external_id = (
             prepared["question"],
@@ -634,6 +661,8 @@ class Profile:
                     "validation_error",
                     "Escolha entre trecho da história e áudio anexado.",
                 )
+            start, end = self.audio_library.validate_clip(source_audio_id, source_clip)
+            source_clip = {"start": start, "end": end}
             audio = self.audio_library.clip(source_audio_id, source_clip)
         filename = None
         try:
@@ -655,8 +684,16 @@ class Profile:
             if source_audio_id is not None:
                 title = self.audio_library.item(source_audio_id)["title"]
                 self.meta.execute(
-                    "INSERT INTO phrase_sources(note_id,audio_id,title) VALUES(?,?,?)",
-                    (note.id, source_audio_id, title),
+                    "INSERT INTO phrase_sources(note_id,audio_id,title,anchor,clip) VALUES(?,?,?,?,?)",
+                    (
+                        note.id,
+                        source_audio_id,
+                        title,
+                        json.dumps(source_anchor, ensure_ascii=False)
+                        if source_anchor is not None
+                        else None,
+                        json.dumps(source_clip) if source_clip is not None else None,
+                    ),
                 )
         except Exception:
             if filename:
@@ -1078,6 +1115,8 @@ class Profile:
             return self.audio_library.progress(**args)
         if operation == "audio_library_upload":
             return self.audio_library.upload(**args)
+        if operation == "audio_library_annotations":
+            return self.audio_library.annotations(args["audio_id"])
         if operation == "audio_library_item":
             return self.audio_library.public_track(
                 self.audio_library.track(self.audio_library.item(args["audio_id"]))

@@ -39,7 +39,20 @@ pub struct Content {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TranscriptAnchor {
+    pub start: usize,
+    pub end: usize,
+    pub text: String,
+    pub version: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct StorySource {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<TranscriptAnchor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip: Option<SourceClip>,
     pub audio_id: String,
     pub title: String,
 }
@@ -139,7 +152,7 @@ pub struct ReviewInput {
     pub review_token: String,
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SourceClip {
     pub start: f64,
@@ -149,6 +162,7 @@ pub struct SourceClip {
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewPhrase {
+    pub source_anchor: Option<TranscriptAnchor>,
     #[serde(default)]
     pub reverse: bool,
     pub source_clip: Option<SourceClip>,

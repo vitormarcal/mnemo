@@ -3,6 +3,7 @@
 import base64
 import binascii
 import hashlib
+import json
 import math
 import os
 import re
@@ -132,6 +133,71 @@ class AudioLibrary(Playlist):
             "version": row["digest"],
             "size": row["size"],
         }
+
+    @staticmethod
+    def transcript_version(row):
+        return hashlib.sha256(row["transcript"].encode()).hexdigest()
+
+    def validate_anchor(self, audio_id, anchor):
+        row = self.item(audio_id)
+        if not isinstance(anchor, dict) or set(anchor) != {
+            "start",
+            "end",
+            "text",
+            "version",
+        }:
+            raise Error(422, "validation_error", "Referência de transcrição inválida.")
+        if anchor["version"] != self.transcript_version(row):
+            raise Error(
+                409,
+                "transcript_changed",
+                "A transcrição mudou. Atualize a história e selecione o trecho novamente.",
+            )
+        start, end = anchor["start"], anchor["end"]
+        if (
+            type(start) is not int
+            or type(end) is not int
+            or not 0 <= start < end <= len(row["transcript"])
+            or not isinstance(anchor["text"], str)
+            or len(anchor["text"]) > 2000
+        ):
+            raise Error(422, "validation_error", "Referência de transcrição inválida.")
+        if (
+            anchor["version"] != self.transcript_version(row)
+            or row["transcript"][start:end] != anchor["text"]
+        ):
+            raise Error(
+                409,
+                "transcript_changed",
+                "A transcrição mudou. Atualize a história e selecione o trecho novamente.",
+            )
+
+    def annotations(self, audio_id):
+        row = self.item(audio_id)
+        version = self.transcript_version(row)
+        result = []
+        for source in self.db.execute(
+            "SELECT note_id,anchor,clip FROM phrase_sources WHERE audio_id=? AND anchor IS NOT NULL ORDER BY note_id",
+            (audio_id,),
+        ):
+            try:
+                self.p.get_note(str(source["note_id"]))
+                anchor = json.loads(source["anchor"])
+                if anchor["version"] != version:
+                    continue
+                self.validate_anchor(audio_id, anchor)
+            except (Error, ValueError, KeyError, TypeError):
+                continue
+            result.append(
+                {
+                    "note_id": str(source["note_id"]),
+                    "anchor": anchor,
+                    "clip": json.loads(source["clip"])
+                    if source["clip"] is not None
+                    else None,
+                }
+            )
+        return result
 
     def validate_clip(self, audio_id, clip):
         row = self.item(audio_id)
@@ -324,6 +390,7 @@ class AudioLibrary(Playlist):
             "question": row["title"],
             "answer": row["description"],
             "transcript": row["transcript"],
+            "transcript_version": self.transcript_version(row),
             "image": row["image"],
             "version": row["digest"],
             "duration": row["duration"],

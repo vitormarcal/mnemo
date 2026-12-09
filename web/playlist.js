@@ -682,7 +682,75 @@
     }
     return sum;
   }
+  let transcriptClip = null,
+    transcriptClipTimer = null,
+    transcriptEndGuard = false;
+  function clearTranscriptClip() {
+    clearTimeout(transcriptClipTimer);
+    transcriptClipTimer = null;
+    transcriptClip = null;
+    transcriptEndGuard = false;
+  }
+  function finishTranscriptClip() {
+    clearTimeout(transcriptClipTimer);
+    transcriptClipTimer = null;
+    transcriptClip = null;
+    audio.pause();
+    notice(
+      "playlist-playback-status",
+      "Fim do trecho do card. Reproduza para continuar a história.",
+    );
+    updatePlayer();
+  }
+  function armTranscriptClip() {
+    clearTimeout(transcriptClipTimer);
+    if (
+      !transcriptClip ||
+      audio.paused ||
+      transcriptClip.token !== playGeneration
+    )
+      return;
+    const remaining =
+      (transcriptClip.end - audio.currentTime) / audio.playbackRate;
+    if (remaining <= 0.02) {
+      finishTranscriptClip();
+      return;
+    }
+    transcriptClipTimer = setTimeout(() => {
+      if (!transcriptClip || audio.paused) return;
+      if (audio.currentTime >= transcriptClip.end - 0.03)
+        finishTranscriptClip();
+      else armTranscriptClip();
+    }, remaining * 1000);
+  }
+  async function playTranscriptClip(clip) {
+    if (!scopeIsLibrary() || !selected) return;
+    const track = selected;
+    window.getSelection()?.removeAllRanges();
+    cancelGap();
+    queuedNext = null;
+    audio.pause();
+    clearTranscriptClip();
+    if (!audio.getAttribute("src") || audio.readyState < 1) {
+      await choose(track, true, false, clip);
+      return;
+    }
+    const token = playGeneration;
+    transcriptClip = { ...clip, token };
+    transcriptEndGuard = true;
+    audio.currentTime = clip.start;
+    checkpoint();
+    notice("playlist-playback-status", "Reproduzindo o trecho do card.");
+    try {
+      await audio.play();
+      if (token === playGeneration) armTranscriptClip();
+    } catch {
+      if (token === playGeneration)
+        notice("playlist-error", "Toque em Reproduzir para ouvir o trecho.");
+    }
+  }
   function release() {
+    clearTranscriptClip();
     cancelGap();
     playGeneration++;
     downloadController?.abort();
@@ -762,6 +830,126 @@
       zoomed ? "Ajustar imagem à tela" : "Ver imagem em tamanho original",
     );
   });
+  let annotationKey = null,
+    transcriptAnnotations = [],
+    annotationRevision = 0,
+    annotationRequest = 0;
+  let renderedTranscriptText = null,
+    renderedAnnotationRevision = -1,
+    selectedAnnotation = null;
+  async function ensureTranscriptAnnotations(force = false) {
+    const key =
+      scopeIsLibrary() && selected
+        ? `${context.learner}:${selected.note_id}:${selected.transcript_version}`
+        : null;
+    if (!force && annotationKey === key) return;
+    const changed = annotationKey !== key;
+    annotationKey = key;
+    const requestId = ++annotationRequest;
+    if (changed) {
+      transcriptAnnotations = [];
+      annotationRevision++;
+    }
+    if (!key) return;
+    try {
+      const data = await request(
+        api(context, `/${selected.note_id}/annotations`),
+        { global: true, signal: controller.signal },
+      );
+      if (requestId !== annotationRequest || key !== annotationKey) return;
+      if (JSON.stringify(data) === JSON.stringify(transcriptAnnotations))
+        return;
+      transcriptAnnotations = data;
+      annotationRevision++;
+      renderTranscriptAnnotations(selected.transcript || "");
+    } catch {
+      /* The transcript remains readable when annotations cannot load. */
+    }
+  }
+  function renderTranscriptAnnotations(text) {
+    const container = $("playlist-transcript-text");
+    if (
+      renderedTranscriptText === text &&
+      renderedAnnotationRevision === annotationRevision
+    )
+      return;
+    const selection = window.getSelection();
+    if (
+      selection &&
+      !selection.isCollapsed &&
+      container.contains(selection.anchorNode)
+    )
+      return;
+    renderedTranscriptText = text;
+    renderedAnnotationRevision = annotationRevision;
+    const chars = Array.from(text);
+    const annotations = transcriptAnnotations.filter(
+      (item) =>
+        item.anchor.version === selected?.transcript_version &&
+        item.anchor.start >= 0 &&
+        item.anchor.end <= chars.length &&
+        chars.slice(item.anchor.start, item.anchor.end).join("") ===
+          item.anchor.text,
+    );
+    const boundaries = [
+      ...new Set([
+        0,
+        chars.length,
+        ...annotations.flatMap((item) => [item.anchor.start, item.anchor.end]),
+      ]),
+    ].sort((a, b) => a - b);
+    const fragment = document.createDocumentFragment();
+    for (let index = 0; index < boundaries.length - 1; index++) {
+      const start = boundaries[index],
+        end = boundaries[index + 1];
+      const text = chars.slice(start, end).join("");
+      const matches = annotations
+        .filter((item) => item.anchor.start <= start && item.anchor.end >= end)
+        .sort(
+          (a, b) =>
+            a.anchor.end - a.anchor.start - (b.anchor.end - b.anchor.start),
+        );
+      if (!matches.length) {
+        fragment.append(document.createTextNode(text));
+        continue;
+      }
+      const item = matches.find((item) => item.clip) || matches[0];
+      const mark = element("mark", "transcript-card-mark", text);
+      mark.dataset.noteId = item.note_id;
+      mark.title = item.clip
+        ? "Já virou card · Toque para ouvir o trecho"
+        : "Já virou card · Sem recorte de áudio";
+      if (item.clip) {
+        mark.setAttribute("role", "button");
+        mark.tabIndex = 0;
+        mark.setAttribute("aria-label", `Ouvir trecho: ${text}`);
+        mark.addEventListener("click", () => {
+          if (!window.getSelection()?.isCollapsed) return;
+          playTranscriptClip(item.clip);
+        });
+        mark.addEventListener("keydown", (event) => {
+          if (!["Enter", " "].includes(event.key)) return;
+          event.preventDefault();
+          playTranscriptClip(item.clip);
+        });
+      }
+      fragment.append(mark);
+    }
+    container.replaceChildren(fragment);
+    $("transcript-card-hint").textContent = annotations.length
+      ? "Trechos sublinhados já são cards. Os que têm recorte podem ser ouvidos com um toque."
+      : "Selecione um trecho para criar um card.";
+  }
+  window.addEventListener("mnemo:notes-changed", () =>
+    ensureTranscriptAnnotations(true),
+  );
+  window.addEventListener("focus", () => ensureTranscriptAnnotations(true));
+  $("transcript-play-selection").addEventListener("pointerdown", (event) =>
+    event.preventDefault(),
+  );
+  $("transcript-play-selection").addEventListener("click", () => {
+    if (selectedAnnotation?.clip) playTranscriptClip(selectedAnnotation.clip);
+  });
   let selectedExcerpt = null,
     createdStoryCard = null;
   function captureExcerpt() {
@@ -777,21 +965,58 @@
       !selection.isCollapsed &&
       text.contains(selection.anchorNode) &&
       text.contains(selection.focusNode);
-    const excerpt = valid ? selection.toString().trim() : "";
+    const raw = valid ? selection.toString() : "";
+    const excerpt = raw.trim();
+    let anchor = null;
+    if (excerpt) {
+      const range = selection.getRangeAt(0);
+      const prefix = document.createRange();
+      prefix.selectNodeContents(text);
+      prefix.setEnd(range.startContainer, range.startOffset);
+      const leading = raw.slice(0, raw.length - raw.trimStart().length);
+      const start = Array.from(prefix.toString() + leading).length;
+      anchor = {
+        start,
+        end: start + Array.from(excerpt).length,
+        text: excerpt,
+        version: selected.transcript_version,
+      };
+    }
     selectedExcerpt = excerpt
-      ? { text: excerpt, audio_id: selected.note_id, title: selected.question }
+      ? {
+          text: excerpt,
+          audio_id: selected.note_id,
+          title: selected.question,
+          anchor,
+        }
       : null;
+    selectedAnnotation = anchor
+      ? transcriptAnnotations
+          .filter(
+            (item) =>
+              item.clip &&
+              item.anchor.start <= anchor.start &&
+              item.anchor.end >= anchor.end,
+          )
+          .sort(
+            (a, b) =>
+              a.anchor.end - a.anchor.start - (b.anchor.end - b.anchor.start),
+          )[0]
+      : null;
+    $("transcript-play-selection").hidden = !selectedAnnotation;
+    if (!excerpt && scopeIsLibrary())
+      renderTranscriptAnnotations(selected?.transcript || "");
     const actions = $("transcript-card-actions");
     actions.hidden = !excerpt;
-    $("transcript-create-card").disabled = excerpt.length > 2000;
+    $("transcript-create-card").disabled = Array.from(excerpt).length > 2000;
     $("transcript-selection-count").textContent =
-      excerpt.length > 2000
+      Array.from(excerpt).length > 2000
         ? "Selecione até 2.000 caracteres."
-        : `${excerpt.length} caracteres`;
+        : `${Array.from(excerpt).length} caracteres`;
     if (excerpt) {
       const rect = selection.getRangeAt(0).getBoundingClientRect();
-      actions.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 300))}px`;
-      actions.style.top = `${Math.max(8, Math.min(rect.bottom + 8, window.innerHeight - 70))}px`;
+      actions.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - actions.getBoundingClientRect().width - 8))}px`;
+      actions.style.top = `${Math.max(8, Math.min(rect.bottom + 8, window.innerHeight - actions.getBoundingClientRect().height - 8))}px`;
     }
   }
   document.addEventListener("selectionchange", captureExcerpt);
@@ -805,7 +1030,7 @@
     if (
       !excerpt ||
       excerpt.audio_id !== selected?.note_id ||
-      excerpt.text.length > 2000
+      Array.from(excerpt.text).length > 2000
     )
       return;
     pausePlayback();
@@ -821,6 +1046,18 @@
   });
   window.addEventListener("mnemo:story-card-created", (event) => {
     createdStoryCard = event.detail;
+    const origin = event.detail.note.source;
+    if (origin?.audio_id === selected?.note_id && origin.anchor) {
+      transcriptAnnotations = transcriptAnnotations.filter(
+        (item) => item.note_id !== event.detail.note.id,
+      );
+      transcriptAnnotations.push({
+        note_id: event.detail.note.id,
+        anchor: origin.anchor,
+        clip: origin.clip || null,
+      });
+      annotationRevision++;
+    }
     $("transcript-card-success").firstChild.textContent = event.detail.note
       .reverse_enabled
       ? "Cards original e reverso criados. "
@@ -828,6 +1065,8 @@
     $("transcript-card-success").hidden = false;
     selectedExcerpt = null;
     window.getSelection()?.removeAllRanges();
+    renderTranscriptAnnotations(selected?.transcript || "");
+    ensureTranscriptAnnotations(true);
   });
   $("transcript-view-card").addEventListener("click", () => {
     if (createdStoryCard) openEdit(createdStoryCard);
@@ -851,8 +1090,8 @@
       : "";
     updateScene(scopeIsLibrary() ? selected?.image : "");
     $("playlist-transcript").hidden = !text.trim();
-    if ($("playlist-transcript-text").textContent !== text)
-      $("playlist-transcript-text").textContent = text;
+    ensureTranscriptAnnotations();
+    renderTranscriptAnnotations(text);
     $("transcript-card-hint").hidden =
       !scopeIsLibrary() || !transcriptOpen || !text;
     if (!transcriptOpen) $("transcript-card-actions").hidden = true;
@@ -1212,8 +1451,12 @@
       if (token === generation) render();
     }
   }
-  async function choose(track, autoplay, fromStart = false) {
+  async function choose(track, autoplay, fromStart = false, clip = null) {
     release();
+    if (clip) {
+      transcriptClip = { ...clip, token: playGeneration };
+      transcriptEndGuard = true;
+    }
     selected = track;
     if (shuffle) shufflePlayed.add(track.note_id);
     notice("playlist-playback-status", "");
@@ -1243,10 +1486,11 @@
       audio.src = objectUrl;
       audio.onloadedmetadata = () => {
         if (token !== playGeneration) return;
-        audio.currentTime =
-          !fromStart &&
-          track.position > 0 &&
-          track.position < audio.duration - 0.25
+        audio.currentTime = clip
+          ? clip.start
+          : !fromStart &&
+              track.position > 0 &&
+              track.position < audio.duration - 0.25
             ? track.position
             : 0;
         checkpoint();
@@ -1269,6 +1513,7 @@
     }
   }
   async function toggle() {
+    if (transcriptEndGuard && !transcriptClip) clearTranscriptClip();
     if (pendingNext) {
       pausePlayback();
       return;
@@ -1417,6 +1662,21 @@
     sync();
   }
   audio.addEventListener("timeupdate", account);
+  audio.addEventListener("timeupdate", () => {
+    if (transcriptClip && audio.currentTime >= transcriptClip.end)
+      finishTranscriptClip();
+  });
+  audio.addEventListener("playing", armTranscriptClip);
+  audio.addEventListener("ratechange", armTranscriptClip);
+  audio.addEventListener("seeked", armTranscriptClip);
+  audio.addEventListener("seeking", () => {
+    if (
+      transcriptClip &&
+      (audio.currentTime < transcriptClip.start - 0.05 ||
+        audio.currentTime > transcriptClip.end + 0.05)
+    )
+      clearTranscriptClip();
+  });
   audio.addEventListener("seeking", checkpoint);
   audio.addEventListener("seeked", checkpoint);
   audio.addEventListener("play", () => {
@@ -1424,12 +1684,18 @@
     updatePlayer();
   });
   audio.addEventListener("pause", () => {
+    clearTimeout(transcriptClipTimer);
     account();
     record();
     updatePlayer();
   });
   audio.addEventListener("ended", async () => {
     account();
+    if (transcriptEndGuard) {
+      finishTranscriptClip();
+      record(false);
+      return;
+    }
     record(
       Number.isFinite(audio.duration) && covered() >= audio.duration * 0.9,
     );
@@ -1572,6 +1838,7 @@
   });
   $("playlist-restore").addEventListener("click", () => edit("restore"));
   $("playlist-reload").addEventListener("click", async () => {
+    annotationKey = null;
     release();
     selected = null;
     await sync();

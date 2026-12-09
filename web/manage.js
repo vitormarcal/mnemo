@@ -27,6 +27,7 @@ async function editAction(action) {
   notice("edit-error", "");
   try {
     await action();
+    window.dispatchEvent(new Event("mnemo:notes-changed"));
     $("edit-dialog").close();
     await loadDashboard({ quiet: true });
   } catch (error) {

@@ -1416,7 +1416,10 @@ $("phrase-form").addEventListener("submit", async (event) => {
   const story = phraseStorySource;
   const values = new FormData(event.currentTarget);
   values.set("reverse", JSON.stringify($("phrase-reverse").checked));
-  if (story) values.set("source_audio_id", story.audio_id);
+  if (story) {
+    values.set("source_audio_id", story.audio_id);
+    if (story.anchor) values.set("source_anchor", JSON.stringify(story.anchor));
+  }
   const question = values.get("question").trim();
   const answer = values.get("answer").trim();
   if (!question || !answer) {
