@@ -866,6 +866,51 @@
       /* The transcript remains readable when annotations cannot load. */
     }
   }
+  let transcriptTimedMarks = [],
+    transcriptHighlightTimer = null;
+  function updateTranscriptPlaybackHighlight() {
+    clearTimeout(transcriptHighlightTimer);
+    transcriptHighlightTimer = null;
+    const playing =
+      scopeIsLibrary() &&
+      transcriptOpen &&
+      !audio.paused &&
+      !audio.ended &&
+      Boolean(audio.getAttribute("src"));
+    const current = audio.currentTime;
+    let nextBoundary = Infinity;
+    for (const item of transcriptTimedMarks) {
+      const applicable = playing && item.key === annotationKey;
+      const active =
+        applicable &&
+        item.clips.some((clip) => current >= clip.start && current < clip.end);
+      item.element.classList.toggle("is-playing", active);
+      if (active) item.element.setAttribute("aria-current", "true");
+      else item.element.removeAttribute("aria-current");
+      if (applicable) {
+        for (const clip of item.clips)
+          for (const boundary of [clip.start, clip.end])
+            if (boundary > current)
+              nextBoundary = Math.min(nextBoundary, boundary);
+      }
+    }
+    if (playing && audio.readyState >= 3 && Number.isFinite(nextBoundary)) {
+      transcriptHighlightTimer = setTimeout(
+        updateTranscriptPlaybackHighlight,
+        Math.max(16, ((nextBoundary - current) / audio.playbackRate) * 1000),
+      );
+    }
+  }
+  for (const event of [
+    "timeupdate",
+    "playing",
+    "pause",
+    "seeked",
+    "ratechange",
+    "emptied",
+    "ended",
+  ])
+    audio.addEventListener(event, updateTranscriptPlaybackHighlight);
   function renderTranscriptAnnotations(text) {
     const container = $("playlist-transcript-text");
     if (
@@ -899,6 +944,7 @@
       ]),
     ].sort((a, b) => a - b);
     const fragment = document.createDocumentFragment();
+    transcriptTimedMarks = [];
     for (let index = 0; index < boundaries.length - 1; index++) {
       const start = boundaries[index],
         end = boundaries[index + 1];
@@ -916,6 +962,11 @@
       const item = matches.find((item) => item.clip) || matches[0];
       const mark = element("mark", "transcript-card-mark", text);
       mark.dataset.noteId = item.note_id;
+      const clips = matches
+        .filter((match) => match.clip)
+        .map((match) => match.clip);
+      if (clips.length)
+        transcriptTimedMarks.push({ element: mark, clips, key: annotationKey });
       mark.title = item.clip
         ? "Já virou card · Toque para ouvir o trecho"
         : "Já virou card · Sem recorte de áudio";
@@ -936,6 +987,7 @@
       fragment.append(mark);
     }
     container.replaceChildren(fragment);
+    updateTranscriptPlaybackHighlight();
     $("transcript-card-hint").textContent = annotations.length
       ? "Trechos sublinhados já são cards. Os que têm recorte podem ser ouvidos com um toque."
       : "Selecione um trecho para criar um card.";
@@ -1106,6 +1158,7 @@
     svg.replaceChildren();
     const drawing = icon(transcriptOpen ? "eyeOff" : "eye");
     while (drawing.firstChild) svg.append(drawing.firstChild);
+    updateTranscriptPlaybackHighlight();
   }
   $("playlist-transcript-toggle").addEventListener("click", () => {
     transcriptOpen = !transcriptOpen;

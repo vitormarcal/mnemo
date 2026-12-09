@@ -252,6 +252,12 @@ reproduzir esse intervalo no player principal. Também é possível selecionar
 o texto e usar **Ouvir trecho**. A reprodução para no fim do intervalo e não
 avança a playlist, mesmo com repetição ligada.
 
+Durante a reprodução, os trechos com tempos salvos ganham um fundo verde suave
+ao chegar ao intervalo correspondente. O destaque acompanha reprodução normal,
+recorte e mudanças de posição, e sai ao pausar ou deixar o intervalo.
+O sublinhado de card permanece. Partes sem tempos cadastrados não recebem
+sincronização automática.
+
 O vínculo guarda posições em caracteres Unicode, texto exato e versão SHA-256
 da transcrição em `source.anchor`, além dos tempos em segundos em
 `source.clip`. A referência não depende do texto editável da frente do card:

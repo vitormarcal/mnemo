@@ -970,6 +970,9 @@ for (const end of [2, 4]) {
         .locator("#playlist-audio")
         .evaluate((audio) => audio.currentTime),
     ).toBeGreaterThanOrEqual(0.95);
+    await expect(page.locator(".transcript-card-mark")).toHaveClass(
+      /is-playing/,
+    );
     await expect
       .poll(
         () => page.locator("#playlist-audio").evaluate((audio) => audio.paused),
@@ -981,6 +984,9 @@ for (const end of [2, 4]) {
         .locator("#playlist-audio")
         .evaluate((audio) => audio.currentTime),
     ).toBeLessThanOrEqual(end + 0.2);
+    await expect(page.locator(".transcript-card-mark")).not.toHaveClass(
+      /is-playing/,
+    );
     await expect(page.locator("#playlist-title")).toHaveText("Repeated story");
     await expect(page.locator("#playlist-playback-status")).toContainText(
       "Fim do trecho do card",
@@ -1002,3 +1008,78 @@ for (const end of [2, 4]) {
     await expect(page.locator("#playlist-title")).toHaveText("Repeated story");
   });
 }
+
+test("normal story playback highlights timed transcript text and tracks seeking and pause", async ({
+  page,
+}) => {
+  const { base, headers } = await open(page);
+  await page.request.post(`${base}/audio-library/upload`, {
+    headers,
+    multipart: {
+      audio: { name: "other.wav", mimeType: "audio/wav", buffer: wav(2) },
+      title: "Other story",
+      transcript: "Other text.",
+    },
+  });
+  const transcript = "Before. Timed sentence. After.";
+  const uploaded = await page.request.post(`${base}/audio-library/upload`, {
+    headers,
+    multipart: {
+      audio: { name: "timed.wav", mimeType: "audio/wav", buffer: wav(6) },
+      title: "Timeline story",
+      transcript,
+    },
+  });
+  const story = await uploaded.json();
+  const text = "Timed sentence.",
+    start = transcript.indexOf(text);
+  const created = await page.request.post(`${base}/phrases`, {
+    headers,
+    data: {
+      question: text,
+      answer: "Frase com tempo.",
+      source_audio_id: story.id,
+      source_anchor: {
+        start,
+        end: start + text.length,
+        text,
+        version: story.transcript_version,
+      },
+      source_clip: { start: 1, end: 3 },
+    },
+  });
+  expect(created.status()).toBe(201);
+  await library(page);
+  await page.locator("#playlist-transcript-toggle").click();
+  const mark = page.locator(".transcript-card-mark");
+  await expect(mark).toHaveText(text);
+  await expect(mark).not.toHaveClass(/is-playing/);
+  await page
+    .getByRole("button", { name: "Ouvir: Timeline story", exact: true })
+    .click();
+  await expect
+    .poll(() => page.locator("#playlist-audio").evaluate((a) => !a.paused))
+    .toBe(true);
+  await expect(mark).not.toHaveClass(/is-playing/);
+  await expect(mark).toHaveClass(/is-playing/);
+  await expect(mark).toHaveAttribute("aria-current", "true");
+  await page.locator("#playlist-audio").evaluate((a) => {
+    a.currentTime = 4;
+  });
+  await expect(mark).not.toHaveClass(/is-playing/);
+  await page.locator("#playlist-audio").evaluate((a) => {
+    a.currentTime = 2;
+  });
+  await expect(mark).toHaveClass(/is-playing/);
+  await page.locator("#playlist-play").click();
+  await expect(mark).not.toHaveClass(/is-playing/);
+  await expect(mark).not.toHaveAttribute("aria-current", "true");
+  await expect(mark).toBeVisible();
+  await page.locator("#playlist-play").click();
+  await expect(mark).toHaveClass(/is-playing/);
+  await page
+    .getByRole("button", { name: "Ouvir: Other story", exact: true })
+    .click();
+  await expect(page.locator("#playlist-title")).toHaveText("Other story");
+  await expect(page.locator(".transcript-card-mark.is-playing")).toHaveCount(0);
+});

@@ -3173,3 +3173,9 @@ body:not(.library-page) .stat {
   flex-wrap: wrap;
   max-width: calc(100vw - 24px);
 }
+
+.transcript-card-mark.is-playing,
+.transcript-card-mark.is-playing:hover {
+  background: #dceee5;
+  border-bottom-style: solid;
+}
