@@ -192,6 +192,13 @@ ambos e seus históricos. Suspender ou mover um card continua sendo uma ação
 individual. A biblioteca identifica o card invertido com **Reverso**.
 Frases anteriores mantêm apenas o card original.
 
+O painel distingue **Frases únicas** (notas distintas) de **Total de cards**
+(inclui original e reverso). Uma frase com reverso conta como uma frase e
+dois cards. **Palavras únicas** considera apenas o texto original, sem duplicar
+palavras por causa do reverso. As métricas respeitam o filtro de baralho;
+as revisões pendentes continuam contando cards independentes.
+A API do painel retorna `phrases`, `total_cards` e `unique_words`.
+
 O card reverso mostra a resposta em texto na frente. O áudio da frase original
 fica disponível somente após revelar o verso, evitando entregar a resposta.
 O arquivo de áudio é compartilhado e não é gerado nem armazenado duas vezes.

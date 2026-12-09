@@ -89,10 +89,15 @@ class PhraseLibrary:
                 *deck_ids,
                 self.model["id"],
             )
+            unique_notes = set(notes)
             words = set()
-            for note_id in notes:
+            for note_id in unique_notes:
                 words.update(self.words[note_id])
-            self.stats[key] = {"phrases": len(notes), "unique_words": len(words)}
+            self.stats[key] = {
+                "phrases": len(unique_notes),
+                "total_cards": len(notes),
+                "unique_words": len(words),
+            }
         return self.stats[key]
 
     def page(self, deck_ids, before, limit):

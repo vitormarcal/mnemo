@@ -86,6 +86,7 @@ pub struct Queue {
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct Dashboard {
+    pub total_cards: usize,
     pub pending: u32,
     pub phrases: usize,
     pub unique_words: usize,

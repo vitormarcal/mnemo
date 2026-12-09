@@ -245,6 +245,15 @@ test("optional reverse cards share content but review independently without reve
     .getByRole("button", { name: "Cancelar", exact: true })
     .click();
   await expect(page.locator(".phrase-row")).toHaveCount(2);
+  await expect(page.locator("#phrase-count")).toHaveText("1");
+  await expect(page.locator("#card-count")).toHaveText("2");
+  await expect(page.locator("#word-count")).toHaveText("2");
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
   await expect(page.locator(".reverse-badge")).toHaveCount(1);
   const items = await page.request
     .get(`${base}/phrases`, { headers })

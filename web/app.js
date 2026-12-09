@@ -449,6 +449,7 @@ async function loadDashboard({ quiet = false, refreshLibrary = true } = {}) {
     renderDecks(data.decks);
     $("pending-count").textContent = data.pending;
     $("phrase-count").textContent = data.phrases;
+    $("card-count").textContent = data.total_cards;
     $("word-count").textContent = data.unique_words;
     $("library-count").textContent = data.phrases;
     $("start-button").disabled = state.deletingDeck || !data.pending;
@@ -1547,7 +1548,12 @@ $("profile-form").addEventListener("submit", (event) => {
   $("load-more").hidden = true;
   $("phrase-list").replaceChildren();
   $("empty-state").hidden = true;
-  for (const id of ["pending-count", "phrase-count", "word-count"])
+  for (const id of [
+    "pending-count",
+    "phrase-count",
+    "card-count",
+    "word-count",
+  ])
     $(id).textContent = "—";
   loadDashboard();
 });

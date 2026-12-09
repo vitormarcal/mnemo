@@ -36,7 +36,10 @@ class ReverseCardTests(unittest.TestCase):
         self.assertIn("Olá.", cards[1].question())
         self.assertNotIn("Hello.", cards[1].question())
         self.assertNotIn("{{Audio}}", profile.model["tmpls"][1]["qfmt"])
-        self.assertEqual(self.call("dashboard")["phrases"], 3)
+        summary = self.call("dashboard")
+        self.assertEqual(summary["phrases"], 2)
+        self.assertEqual(summary["total_cards"], 3)
+        self.assertEqual(summary["unique_words"], 2)
         listed = self.call("list_phrases")["items"]
         self.assertEqual(sum(item["card"]["reverse"] for item in listed), 1)
         self.call("suspend_card", card_id=ordinary["card"]["id"], suspended=True)
@@ -71,10 +74,12 @@ class ReverseCardTests(unittest.TestCase):
         )
         backup = self.backend.call("backup_create", None, {})
         self.backend.call("backup_restore", None, {"id": backup["id"]})
-        self.assertEqual(self.call("dashboard")["phrases"], 2)
+        self.assertEqual(self.call("dashboard")["phrases"], 1)
+        self.assertEqual(self.call("dashboard")["total_cards"], 2)
         package = self.call("export_collection")
         self.call("import_collection", path=package["path"])
-        self.assertEqual(self.call("dashboard")["phrases"], 2)
+        self.assertEqual(self.call("dashboard")["phrases"], 1)
+        self.assertEqual(self.call("dashboard")["total_cards"], 2)
         items = self.call("list_phrases")["items"]
         self.assertEqual({item["card"]["reverse"] for item in items}, {False, True})
         self.assertTrue(
@@ -111,6 +116,34 @@ class ReverseCardTests(unittest.TestCase):
         self.backend.close()
         self.backend = Backend(self.root.name)
         self.assertEqual(self.call("dashboard")["phrases"], 1)
+
+    def test_unique_counts_respect_deck_filters_when_siblings_are_separated(self):
+        phrase = self.call(
+            "create_phrase", question="Hello world.", answer="Olá mundo.", reverse=True
+        )
+        cards = self.call("list_phrases")["items"]
+        reverse = next(item for item in cards if item["card"]["reverse"])
+        deck = self.call("create_deck", name="Other")
+        self.call("move_card", card_id=reverse["card"]["id"], deck_id=deck["id"])
+        total = self.call("dashboard")
+        self.assertEqual(
+            (total["phrases"], total["total_cards"], total["unique_words"]), (1, 2, 2)
+        )
+        for deck_id in (phrase["card"]["deck_id"], deck["id"]):
+            summary = self.call("dashboard", deck_id=deck_id)
+            self.assertEqual(
+                (summary["phrases"], summary["total_cards"], summary["unique_words"]),
+                (1, 1, 2),
+            )
+        self.call(
+            "delete_note",
+            note_id=phrase["note"]["id"],
+            expected_revision=phrase["note"]["revision"],
+        )
+        empty = self.call("dashboard")
+        self.assertEqual(
+            (empty["phrases"], empty["total_cards"], empty["unique_words"]), (0, 0, 0)
+        )
 
     def test_reverse_rejects_non_boolean_without_creating_notes(self):
         for value in ("true", 1, None):
