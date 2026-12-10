@@ -3179,3 +3179,11 @@ body:not(.library-page) .stat {
   background: #dceee5;
   border-bottom-style: solid;
 }
+
+#speech-upload-preview {
+  width: 100%;
+  margin-top: 12px;
+}
+#speech-audio-choice {
+  margin-bottom: 16px;
+}

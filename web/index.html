@@ -1201,27 +1201,52 @@
           </button>
         </div>
         <p id="speech-text" class="dialog-description"></p>
+        <p id="speech-shared-audio" class="field-help" hidden>
+          Os cards original e reverso compartilham esse áudio.
+        </p>
         <fieldset id="speech-fields" class="plain-fields">
           <div id="speech-deck-field">
             <label for="speech-deck">Baralho</label
             ><select id="speech-deck"></select>
           </div>
-          <label for="speech-voice">Voz</label
-          ><select id="speech-voice"></select>
-          <label for="speech-rate">Velocidade</label
-          ><select id="speech-rate">
-            <option value="0">Normal</option>
-            <option value="-15">Um pouco mais lenta</option>
-            <option value="-25">Lenta</option>
-          </select>
-          <button
-            type="button"
-            id="speech-preview-button"
-            class="button secondary"
-          >
-            Ouvir prévia
-          </button>
-          <audio id="speech-preview" controls hidden></audio>
+          <div id="speech-audio-choice" hidden>
+            <label for="speech-audio-mode">Fonte do áudio</label>
+            <select id="speech-audio-mode">
+              <option value="voice">Gerar por voz</option>
+              <option value="upload">Enviar arquivo</option>
+            </select>
+          </div>
+          <div id="speech-upload-fields" hidden>
+            <label for="speech-upload-file">Arquivo de áudio</label>
+            <input
+              id="speech-upload-file"
+              type="file"
+              accept="audio/*,.m4a,.flac,.webm"
+            />
+            <p class="field-help">
+              Até 10 MB. Confira o arquivo antes de substituir o áudio. O
+              conteúdo e as revisões do card são preservados.
+            </p>
+            <audio id="speech-upload-preview" controls hidden></audio>
+          </div>
+          <fieldset id="speech-generation-fields" class="plain-fields">
+            <label for="speech-voice">Voz</label
+            ><select id="speech-voice"></select>
+            <label for="speech-rate">Velocidade</label
+            ><select id="speech-rate">
+              <option value="0">Normal</option>
+              <option value="-15">Um pouco mais lenta</option>
+              <option value="-25">Lenta</option>
+            </select>
+            <button
+              type="button"
+              id="speech-preview-button"
+              class="button secondary"
+            >
+              Ouvir prévia
+            </button>
+            <audio id="speech-preview" controls hidden></audio>
+          </fieldset>
         </fieldset>
         <p id="speech-error" class="notice error" role="status" hidden></p>
         <div class="dialog-actions">

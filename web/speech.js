@@ -12,6 +12,7 @@ const speechUi = (() => {
   let dialogAbort;
   let editorUrl;
   let dialogUrl;
+  let uploadUrl;
   let target;
   let dialogBusy = false;
   const defaultSettings = { voice: "en-US-AvaNeural", rate: 0 };
@@ -210,8 +211,59 @@ const speechUi = (() => {
     }
   }
 
+  function clearUploadPreview() {
+    const player = el("speech-upload-preview");
+    player.pause();
+    player.removeAttribute("src");
+    player.load();
+    player.hidden = true;
+    if (uploadUrl) URL.revokeObjectURL(uploadUrl);
+    uploadUrl = null;
+  }
+  function syncAudioDialog() {
+    const upload =
+      target?.mode !== "defaults" && el("speech-audio-mode").value === "upload";
+    el("speech-audio-choice").hidden = target?.mode === "defaults";
+    el("speech-upload-fields").hidden = !upload;
+    el("speech-upload-file").disabled = !upload;
+    el("speech-upload-file").required = upload;
+    el("speech-generation-fields").hidden = upload;
+    el("speech-generation-fields").disabled = upload;
+    el("speech-save").textContent =
+      target?.mode === "defaults"
+        ? "Salvar padrão"
+        : upload
+          ? "Salvar arquivo"
+          : "Gerar novamente";
+    el("speech-upload-preview").pause();
+    clearPreview("dialog");
+    message("speech-error");
+  }
+  function selectUploadFile() {
+    clearUploadPreview();
+    const input = el("speech-upload-file");
+    input.setCustomValidity("");
+    message("speech-error");
+    const file = input.files[0];
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      const text = "O arquivo deve ter no máximo 10 MB.";
+      input.setCustomValidity(text);
+      message("speech-error", text);
+      return;
+    }
+    uploadUrl = URL.createObjectURL(file);
+    el("speech-upload-preview").src = uploadUrl;
+    el("speech-upload-preview").hidden = false;
+  }
   async function openDialog(value) {
     target = value;
+    el("speech-shared-audio").hidden = !value.reverseEnabled;
+    el("speech-audio-mode").value = "voice";
+    el("speech-upload-file").value = "";
+    el("speech-upload-file").setCustomValidity("");
+    clearUploadPreview();
+    syncAudioDialog();
     message("speech-error");
     clearPreview("dialog");
     const learner = config.learner();
@@ -235,7 +287,12 @@ const speechUi = (() => {
       if (learner === config.learner() && el("speech-dialog").open)
         choose("speech", settings("speech"));
     } catch (error) {
-      if (learner === config.learner() && el("speech-dialog").open)
+      if (
+        learner === config.learner() &&
+        el("speech-dialog").open &&
+        (target?.mode === "defaults" ||
+          el("speech-audio-mode").value === "voice")
+      )
         message("speech-error", error.message);
     }
   }
@@ -245,21 +302,45 @@ const speechUi = (() => {
     if (dialogBusy) return;
     const snapshot = { ...target, deck: el("speech-deck").value };
     const learner = config.learner();
+    const upload =
+      snapshot.mode !== "defaults" &&
+      el("speech-audio-mode").value === "upload";
+    const file = el("speech-upload-file").files[0];
+    if (upload && (!file || file.size > 10 * 1024 * 1024)) {
+      message(
+        "speech-error",
+        file
+          ? "O arquivo deve ter no máximo 10 MB."
+          : "Selecione um arquivo de áudio.",
+      );
+      return;
+    }
     dialogBusy = true;
     el("speech-fields").disabled = true;
     el("speech-save").disabled = true;
     message(
       "speech-error",
-      snapshot.mode === "defaults" ? "Salvando…" : "Gerando áudio…",
+      snapshot.mode === "defaults"
+        ? "Salvando…"
+        : upload
+          ? "Enviando áudio…"
+          : "Gerando áudio…",
     );
     try {
+      const body = upload ? new FormData() : settings("speech");
+      if (upload) {
+        body.append("audio", file);
+        body.append("expected_revision", snapshot.revision);
+      }
       await config.request(
-        snapshot.mode === "defaults"
-          ? `/decks/${snapshot.deck}/speech`
-          : `/notes/${snapshot.note}/audio`,
+        upload
+          ? `/notes/${snapshot.note}/audio/upload`
+          : snapshot.mode === "defaults"
+            ? `/decks/${snapshot.deck}/speech`
+            : `/notes/${snapshot.note}/audio`,
         {
           method: snapshot.mode === "defaults" ? "PATCH" : "POST",
-          body: settings("speech"),
+          body,
           timeout: 60000,
         },
       );
@@ -310,7 +391,12 @@ const speechUi = (() => {
       preview("dialog"),
     );
     el("speech-form").addEventListener("submit", save);
-    el("speech-dialog").addEventListener("close", () => clearPreview("dialog"));
+    el("speech-audio-mode").addEventListener("change", syncAudioDialog);
+    el("speech-upload-file").addEventListener("change", selectUploadFile);
+    el("speech-dialog").addEventListener("close", () => {
+      clearPreview("dialog");
+      clearUploadPreview();
+    });
     el("speech-dialog").addEventListener("cancel", (event) => {
       if (dialogBusy) event.preventDefault();
     });
@@ -328,6 +414,8 @@ const speechUi = (() => {
       openDialog({
         mode: "regenerate",
         note: phrase.note.id,
+        revision: phrase.note.revision,
+        reverseEnabled: phrase.note.reverse_enabled,
         deck: phrase.card.deck_id,
         text: phrase.note.content.question,
       }),

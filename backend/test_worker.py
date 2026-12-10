@@ -461,6 +461,7 @@ class AnkiBackendTests(unittest.TestCase):
             note_id=note,
             question=context["question"],
             expected_audio=context["expected_audio"],
+            expected_revision=phrase["note"]["revision"],
             audio=audio,
         )
         with self.assertRaises(Error) as conflict:

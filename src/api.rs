@@ -114,6 +114,10 @@ pub fn routes() -> Router<AppState> {
             get(note).patch(edit_note).delete(delete_note),
         )
         .route(
+            "/learners/{learner}/notes/{id}/audio/upload",
+            post(upload_note_audio).layer(DefaultBodyLimit::max(MAX_AUDIO + 65536)),
+        )
+        .route(
             "/learners/{learner}/notes/{id}/audio",
             get(audio).post(regenerate_audio),
         )
@@ -695,6 +699,69 @@ pub async fn deck_speech(
             )
             .await?,
     ))
+}
+
+#[derive(utoipa::ToSchema)]
+#[allow(dead_code)]
+pub struct NoteAudioUpload {
+    #[schema(value_type=String,format=Binary)]
+    audio: String,
+    expected_revision: String,
+}
+#[utoipa::path(post,path="/v1/learners/{learner}/notes/{id}/audio/upload",params(("learner"=String,Path),("id"=String,Path)),request_body(content=NoteAudioUpload,content_type="multipart/form-data"),responses((status=200,body=Note),(status=409,body=crate::error::ErrorBody),(status=413,body=crate::error::ErrorBody),(status=422,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+pub async fn upload_note_audio(
+    State(state): State<AppState>,
+    ApiPath((learner, id)): ApiPath<(String, String)>,
+    mut multipart: Multipart,
+) -> Result<Json<Note>, ApiError> {
+    let mut audio = None;
+    let mut revision = None;
+    let mut seen = HashSet::new();
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| ApiError::new(e.status(), "invalid_multipart", e.body_text()))?
+    {
+        let name = field.name().unwrap_or("").to_owned();
+        if !seen.insert(name.clone()) {
+            return Err(ApiError::validation("Duplicate form field"));
+        }
+        match name.as_str() {
+            "audio" => {
+                let bytes = field
+                    .bytes()
+                    .await
+                    .map_err(|e| ApiError::new(e.status(), "invalid_audio", e.body_text()))?;
+                if bytes.is_empty() {
+                    return Err(ApiError::validation("An audio file is required"));
+                }
+                audio = Some(
+                    json!({"data": STANDARD.encode(&bytes), "content_type": audio_type(&bytes)?}),
+                );
+            }
+            "expected_revision" => {
+                let value = field
+                    .text()
+                    .await
+                    .map_err(|e| ApiError::new(e.status(), "invalid_multipart", e.body_text()))?;
+                if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err(ApiError::validation("Invalid note revision"));
+                }
+                revision = Some(value);
+            }
+            _ => return Err(ApiError::validation("Unknown form field")),
+        }
+    }
+    let audio = audio.ok_or_else(|| ApiError::validation("An audio file is required"))?;
+    let revision = revision.ok_or_else(|| ApiError::validation("expected_revision is required"))?;
+    let context: Value = state
+        .engine
+        .call("audio_context", Some(&learner), json!({"note_id": id}))
+        .await?;
+    Ok(Json(state.engine.call("replace_audio", Some(&learner), json!({
+        "note_id": id, "question": context["question"], "expected_audio": context["expected_audio"],
+        "expected_revision": revision, "audio": audio,
+    })).await?))
 }
 
 #[utoipa::path(post,path="/v1/learners/{learner}/notes/{id}/audio",params(("learner"=String,Path),("id"=String,Path)),request_body=SpeechSettings,responses((status=200,body=Note),(status=401,body=crate::error::ErrorBody),(status=404,body=crate::error::ErrorBody),(status=409,body=crate::error::ErrorBody),(status=422,body=crate::error::ErrorBody),(status=503,body=crate::error::ErrorBody)),security(("bearer"=[])))]

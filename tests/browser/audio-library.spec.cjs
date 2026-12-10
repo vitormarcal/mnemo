@@ -1083,3 +1083,108 @@ test("normal story playback highlights timed transcript text and tracks seeking 
   await expect(page.locator("#playlist-title")).toHaveText("Other story");
   await expect(page.locator(".transcript-card-mark.is-playing")).toHaveCount(0);
 });
+
+test("card audio can be replaced by upload with preview, validation and conflict protection", async ({
+  page,
+}) => {
+  const { base, headers } = await open(page);
+  const original = wav(1),
+    replacement = wav(2);
+  const created = await page.request.post(`${base}/phrases/upload`, {
+    headers,
+    multipart: {
+      question: "A recorded phrase.",
+      answer: "Uma frase gravada.",
+      reverse: "true",
+      audio: { name: "original.wav", mimeType: "audio/wav", buffer: original },
+    },
+  });
+  expect(created.status()).toBe(201);
+  const card = await created.json(),
+    audioPath = `${base}/notes/${card.note.id}/audio`;
+  const readCards = async () => {
+    const items = await page.request
+      .get(`${base}/phrases`, { headers })
+      .then((r) => r.json())
+      .then((r) => r.items);
+    return items.map(({ card }) => ({
+      id: card.id,
+      version: card.version,
+      state: card.state,
+      interval_days: card.interval_days,
+      lapses: card.lapses,
+      deck_id: card.deck_id,
+      suspended: card.suspended,
+    }));
+  };
+  const before = await readCards();
+  await page.goto("/frases");
+  await page.getByRole("button", { name: "Trocar áudio", exact: true }).click();
+  await page.locator("#speech-audio-mode").selectOption("upload");
+  await expect(page.locator("#speech-generation-fields")).toBeHidden();
+  await page.locator("#speech-upload-file").setInputFiles({
+    name: "invalid.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("not audio"),
+  });
+  const failed = page.waitForResponse((r) => r.url().endsWith("/audio/upload"));
+  await page.locator("#speech-save").click();
+  expect((await failed).status()).toBe(422);
+  await expect(page.locator("#speech-dialog")).toBeVisible();
+  await expect(page.locator("#speech-error")).toBeVisible();
+  expect(
+    await page.request.get(audioPath, { headers }).then((r) => r.body()),
+  ).toEqual(original);
+  await page.locator("#speech-upload-file").setInputFiles({
+    name: "replacement.wav",
+    mimeType: "audio/wav",
+    buffer: replacement,
+  });
+  await expect(page.locator("#speech-upload-preview")).toBeVisible();
+  await expect
+    .poll(() =>
+      page.locator("#speech-upload-preview").evaluate((a) => a.duration),
+    )
+    .toBe(2);
+  const saved = page.waitForResponse((r) => r.url().endsWith("/audio/upload"));
+  await page.locator("#speech-save").click();
+  const updatedResponse = await saved;
+  expect(updatedResponse.status()).toBe(200);
+  const updated = await updatedResponse.json();
+  await expect(page.locator("#speech-dialog")).toBeHidden();
+  expect(
+    await page.request.get(audioPath, { headers }).then((r) => r.body()),
+  ).toEqual(replacement);
+  expect(await readCards()).toEqual(before);
+  expect(updated.reverse_enabled).toBe(true);
+  await page
+    .getByRole("button", { name: "Trocar áudio da resposta", exact: true })
+    .click();
+  await expect(page.locator("#speech-upload-file")).toHaveValue("");
+  await page.locator("#speech-audio-mode").selectOption("upload");
+  await page.locator("#speech-upload-file").setInputFiles({
+    name: "another.wav",
+    mimeType: "audio/wav",
+    buffer: wav(3),
+  });
+  const edited = await page.request.patch(`${base}/notes/${card.note.id}`, {
+    headers,
+    data: {
+      question: "A recorded phrase.",
+      answer: "Uma frase gravada.",
+      explanation: "Changed elsewhere.",
+      expected_revision: updated.revision,
+    },
+  });
+  expect(edited.ok()).toBeTruthy();
+  const conflict = page.waitForResponse((r) =>
+    r.url().endsWith("/audio/upload"),
+  );
+  await page.locator("#speech-save").click();
+  expect((await conflict).status()).toBe(409);
+  await expect(page.locator("#speech-dialog")).toBeVisible();
+  expect(
+    await page.request.get(audioPath, { headers }).then((r) => r.body()),
+  ).toEqual(replacement);
+  expect(await readCards()).toEqual(before);
+});

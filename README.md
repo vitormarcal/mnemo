@@ -835,6 +835,19 @@ A interoperabilidade é testada pela biblioteca oficial; não depende da GUI ins
 
 ### Áudio
 
+Na área **Frases**, a ação **Trocar áudio** (ou **Gerar áudio**) permite escolher
+entre **Gerar por voz** e **Enviar arquivo**. O envio aceita os mesmos formatos
+do cadastro, até 10 MiB, com prévia antes de salvar. A substituição preserva
+texto, baralho, agendamento e histórico; original e reverso compartilham o áudio.
+
+A API de envio é `POST /notes/{id}/audio/upload`, multipart com `audio` e
+`expected_revision` (a revisão retornada em `note.revision`). O sucesso retorna
+a nota atualizada. Se a nota mudou desde a abertura do formulário, retorna 409,
+sem substituir o arquivo anterior; arquivos inválidos também preservam o áudio.
+As configurações de voz do baralho continuam sendo alteradas apenas no fluxo
+**Voz do baralho**.
+
+
 Ao mostrar o card original na revisão, a interface reproduz automaticamente seu áudio
 salvo ou usa a voz do navegador quando disponível. O botão de áudio e o atalho
 `R` permitem ouvir novamente. Ao trocar de cartão ou sair da revisão, a reprodução

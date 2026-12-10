@@ -773,8 +773,14 @@ class Profile:
             "deck_id": str(card.did),
         }
 
-    def replace_audio(self, note_id, question, expected_audio, audio):
-        note = self.get_note(note_id)
+    def replace_audio(
+        self, note_id, question, expected_audio, audio, expected_revision=None
+    ):
+        note = (
+            self.checked_note(note_id, expected_revision)
+            if expected_revision is not None
+            else self.get_note(note_id)
+        )
         if (
             field_text(self.col, note["Question"]) != question
             or note["Audio"] != expected_audio
