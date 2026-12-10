@@ -946,7 +946,7 @@
     container.replaceChildren(fragment);
     updateTranscriptPlaybackHighlight();
     $("transcript-card-hint").textContent = annotations.length
-      ? "Trechos sublinhados já são cards. Os que têm recorte podem ser ouvidos com um toque."
+      ? "Ative a opção para ver os trechos com card. Toque em um trecho com tempo salvo para ouvir a partir dele."
       : "Selecione um trecho para criar um card.";
   }
   window.addEventListener("mnemo:notes-changed", () =>
@@ -1198,6 +1198,7 @@
     renderTranscriptAnnotations(text);
     $("transcript-card-hint").hidden =
       !scopeIsLibrary() || !transcriptOpen || !text;
+    $("transcript-card-toggle").hidden = $("transcript-card-hint").hidden;
     if (!transcriptOpen) $("transcript-card-actions").hidden = true;
     $("playlist-transcript-text").hidden = !transcriptOpen;
     $("playlist-transcript-toggle").setAttribute(
@@ -1212,6 +1213,12 @@
     while (drawing.firstChild) svg.append(drawing.firstChild);
     updateTranscriptPlaybackHighlight();
   }
+  $("transcript-show-cards").addEventListener("change", () => {
+    $("playlist-transcript-text").classList.toggle(
+      "show-card-marks",
+      $("transcript-show-cards").checked,
+    );
+  });
   $("playlist-transcript-toggle").addEventListener("click", () => {
     transcriptOpen = !transcriptOpen;
     updateTranscript();

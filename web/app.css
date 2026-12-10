@@ -3154,16 +3154,13 @@ body:not(.library-page) .stat {
 
 .transcript-card-mark {
   color: inherit;
-  background: #409d800c;
-  border-bottom: 1px dotted var(--green-dark);
+  background: transparent;
+  border: 0;
   border-radius: 2px;
   padding: 1px 0;
 }
 .transcript-card-mark[role="button"] {
   cursor: pointer;
-}
-.transcript-card-mark[role="button"]:hover {
-  background: #409d8022;
 }
 .transcript-card-mark:focus-visible {
   outline: 2px solid var(--green-dark);
@@ -3174,10 +3171,13 @@ body:not(.library-page) .stat {
   max-width: calc(100vw - 24px);
 }
 
-.transcript-card-mark.is-playing,
-.transcript-card-mark.is-playing:hover {
+.show-card-marks .transcript-card-mark,
+.transcript-card-mark.is-playing {
   background: #dceee5;
-  border-bottom-style: solid;
+}
+#transcript-card-toggle {
+  margin-top: 12px;
+  font-size: 13px;
 }
 
 #speech-upload-preview {

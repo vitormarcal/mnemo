@@ -1078,6 +1078,13 @@ test("normal story playback highlights timed transcript text and tracks seeking 
   await page.locator("#playlist-transcript-toggle").click();
   const mark = page.locator(".transcript-card-mark");
   await expect(mark).toHaveText(text);
+  await expect(page.locator("#transcript-show-cards")).not.toBeChecked();
+  await expect(mark).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(mark).toHaveCSS("border-bottom-width", "0px");
+  await page.locator("#transcript-show-cards").check();
+  await expect(mark).toHaveCSS("background-color", "rgb(220, 238, 229)");
+  await page.locator("#transcript-show-cards").uncheck();
+  await expect(mark).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await expect(mark).not.toHaveClass(/is-playing/);
   await page
     .getByRole("button", { name: "Ouvir: Timeline story", exact: true })
@@ -1088,6 +1095,8 @@ test("normal story playback highlights timed transcript text and tracks seeking 
   await expect(mark).not.toHaveClass(/is-playing/);
   await expect(mark).toHaveClass(/is-playing/);
   await expect(mark).toHaveAttribute("aria-current", "true");
+  await expect(mark).toHaveCSS("background-color", "rgb(220, 238, 229)");
+  await expect(mark).toHaveCSS("border-bottom-width", "0px");
   await page.locator("#playlist-audio").evaluate((a) => {
     a.currentTime = 4;
   });
@@ -1099,6 +1108,10 @@ test("normal story playback highlights timed transcript text and tracks seeking 
   await page.locator("#playlist-play").click();
   await expect(mark).not.toHaveClass(/is-playing/);
   await expect(mark).not.toHaveAttribute("aria-current", "true");
+  await expect(mark).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await page.locator("#transcript-show-cards").check();
+  await expect(mark).toHaveCSS("background-color", "rgb(220, 238, 229)");
+  await page.locator("#transcript-show-cards").uncheck();
   await expect(mark).toBeVisible();
   await page.locator("#playlist-play").click();
   await expect(mark).toHaveClass(/is-playing/);

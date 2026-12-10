@@ -250,13 +250,14 @@ O recorte exige FFmpeg/FFprobe, incluídos na imagem Docker; em execução nativ
 instale o pacote `ffmpeg`. Falhas e intervalos inválidos preservam o formulário
 e não criam um card incompleto. O limite de áudio do card continua em 10 MB.
 
-Os trechos que já geraram cards recebem um sublinhado discreto na transcrição.
-Quando o card usa um recorte da história, toque no trecho sublinhado para
+O toggle **Mostrar trechos com card**, desligado por padrão, destaca os trechos
+que já geraram cards com um fundo verde suave, sem sublinhado.
+Quando o card usa um recorte da história, toque no trecho para
 iniciar a reprodução naquele ponto no player principal. Também é possível selecionar
 o texto e usar **Ouvir trecho**. A história continua após a frase e, ao terminar,
 a playlist segue suas configurações normais de avanço e repetição.
 
-Durante a reprodução, os trechos com tempos salvos ganham um fundo verde suave
+Durante a reprodução, mesmo com o toggle desligado, os trechos com tempos salvos ganham um fundo verde suave
 ao chegar ao intervalo correspondente. O destaque acompanha reprodução normal,
 recorte e mudanças de posição, e sai ao pausar ou deixar o intervalo.
 O sublinhado de card permanece. Partes sem tempos cadastrados não recebem
