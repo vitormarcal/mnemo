@@ -216,6 +216,8 @@ preservam os dois sentidos.
 
 ### Criar cards a partir da transcrição
 
+Ao selecionar uma frase já cadastrada, a ação mostra **Editar card**, com um aviso discreto. A edição usa o card existente e preserva seu histórico; a identificação considera o vínculo exato na transcrição ou uma frase igual já cadastrada no perfil.
+
 Na biblioteca de áudios, abra a transcrição e selecione um trecho de até
 2.000 caracteres. O botão **Criar card** abre o formulário existente com a
 frente preenchida. No celular, a ação aparece no rodapé; a seleção e a cópia

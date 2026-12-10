@@ -1003,7 +1003,25 @@
     if (selectedAnnotation?.clip) playTranscriptClip(selectedAnnotation.clip);
   });
   let selectedExcerpt = null,
-    createdStoryCard = null;
+    createdStoryCard = null,
+    excerptCheckKey = null,
+    excerptCheckTimer = null,
+    existingExcerptNote = null,
+    excerptChecking = false;
+  function syncExcerptAction() {
+    $("transcript-create-card").disabled =
+      excerptChecking || Array.from(selectedExcerpt?.text || "").length > 2000;
+    $("transcript-create-card").textContent = existingExcerptNote
+      ? "Editar card"
+      : "Criar card";
+    $("transcript-selection-count").textContent = existingExcerptNote
+      ? "Esta frase já tem um card."
+      : excerptChecking
+        ? "Verificando…"
+        : Array.from(selectedExcerpt?.text || "").length > 2000
+          ? "Selecione até 2.000 caracteres."
+          : `${Array.from(selectedExcerpt?.text || "").length} caracteres`;
+  }
   function captureExcerpt() {
     const text = $("playlist-transcript-text");
     const selection = window.getSelection();
@@ -1061,10 +1079,48 @@
     const actions = $("transcript-card-actions");
     actions.hidden = !excerpt;
     $("transcript-create-card").disabled = Array.from(excerpt).length > 2000;
-    $("transcript-selection-count").textContent =
-      Array.from(excerpt).length > 2000
-        ? "Selecione até 2.000 caracteres."
-        : `${Array.from(excerpt).length} caracteres`;
+    const checkKey = selectedExcerpt
+      ? JSON.stringify([context.learner, selected.note_id, anchor])
+      : null;
+    if (checkKey !== excerptCheckKey) {
+      excerptCheckKey = checkKey;
+      clearTimeout(excerptCheckTimer);
+      excerptChecking = false;
+      existingExcerptNote = anchor
+        ? transcriptAnnotations.find(
+            (item) =>
+              item.anchor.version === anchor.version &&
+              item.anchor.start === anchor.start &&
+              item.anchor.end === anchor.end,
+          )?.note_id || null
+        : null;
+      if (
+        excerpt &&
+        !existingExcerptNote &&
+        Array.from(excerpt).length <= 2000
+      ) {
+        excerptChecking = true;
+        const learner = context.learner;
+        excerptCheckTimer = setTimeout(async () => {
+          try {
+            const result = await request(
+              `/learners/${encodeURIComponent(learner)}/phrases/check`,
+              { global: true, method: "POST", body: { question: excerpt } },
+            );
+            if (excerptCheckKey !== checkKey) return;
+            existingExcerptNote = result.exists ? result.note_id : null;
+          } catch {
+            // Creation still performs the canonical duplicate check on save.
+          } finally {
+            if (excerptCheckKey === checkKey) {
+              excerptChecking = false;
+              syncExcerptAction();
+            }
+          }
+        }, 250);
+      }
+    }
+    syncExcerptAction();
     if (excerpt) {
       const rect = selection.getRangeAt(0).getBoundingClientRect();
       actions.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - actions.getBoundingClientRect().width - 8))}px`;
@@ -1077,7 +1133,7 @@
   $("transcript-create-card").addEventListener("pointerdown", (event) =>
     event.preventDefault(),
   );
-  $("transcript-create-card").addEventListener("click", () => {
+  $("transcript-create-card").addEventListener("click", async () => {
     const excerpt = selectedExcerpt;
     if (
       !excerpt ||
@@ -1087,6 +1143,27 @@
       return;
     pausePlayback();
     $("transcript-card-actions").hidden = true;
+    if (existingExcerptNote) {
+      const selectionKey = excerptCheckKey;
+      const learner = context.learner;
+      const noteId = existingExcerptNote;
+      try {
+        const note = await request(
+          `/learners/${encodeURIComponent(learner)}/notes/${encodeURIComponent(noteId)}`,
+          { global: true },
+        );
+        if (
+          context.learner !== learner ||
+          excerptCheckKey !== selectionKey ||
+          selected?.note_id !== excerpt.audio_id
+        )
+          return;
+        openEdit({ note });
+      } catch (error) {
+        notice("playlist-playback-status", error.message);
+      }
+      return;
+    }
     openPhraseFromStory({
       ...excerpt,
       position: audio.currentTime,

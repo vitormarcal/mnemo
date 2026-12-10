@@ -650,16 +650,26 @@ test("story selections enforce card length and reuse duplicate validation", asyn
     "Selecione até 2.000 caracteres.",
   );
   await select(sentence.length);
-  await expect(page.locator("#transcript-create-card")).toBeEnabled();
-  await page.locator("#transcript-create-card").click();
-  await expect(page.locator("#phrase-question")).toHaveAttribute(
-    "aria-invalid",
-    "true",
+  await expect(page.locator("#transcript-create-card")).toHaveText(
+    "Editar card",
   );
-  await expect(page.locator("#save-phrase")).toBeDisabled();
-  await page.keyboard.press("Escape");
-  await expect(page.locator("#phrase-question")).toHaveValue("");
-  await expect(page.locator("#phrase-source")).toBeHidden();
+  await expect(page.locator("#transcript-selection-count")).toHaveText(
+    "Esta frase já tem um card.",
+  );
+  await page.locator("#transcript-create-card").click();
+  await expect(page.locator("#edit-question")).toHaveValue(sentence);
+  await page.locator("#edit-answer").fill("Uma tradução revisada.");
+  const saved = page.waitForResponse(
+    (r) => r.request().method() === "PATCH" && r.url().includes("/notes/"),
+  );
+  await page.locator("#edit-form").evaluate((form) => form.requestSubmit());
+  expect((await saved).status()).toBe(200);
+  await expect(page.locator("#edit-dialog")).not.toBeVisible();
+  const phrases = await (
+    await page.request.get(`${base}/phrases`, { headers })
+  ).json();
+  expect(phrases.items).toHaveLength(1);
+  expect(phrases.items[0].note.content.answer).toBe("Uma tradução revisada.");
 });
 
 test("a selected story sentence can use a precisely marked original audio clip", async ({
@@ -956,6 +966,20 @@ for (const end of [2, 4]) {
     await expect(page.locator("#playlist-title")).toHaveText("Repeated story");
     await page.locator("#playlist-transcript-toggle").click();
     await expect(page.locator(".transcript-card-mark")).toHaveCount(1);
+    await selectTranscript(page, start, start + text.length);
+    await expect(page.locator("#transcript-create-card")).toHaveText(
+      "Editar card",
+    );
+    await expect(page.locator("#transcript-selection-count")).toHaveText(
+      "Esta frase já tem um card.",
+    );
+    await page.locator("#transcript-create-card").click();
+    await expect(page.locator("#edit-dialog")).toBeVisible();
+    await expect(page.locator("#edit-question")).toHaveValue(
+      "A custom card front.",
+    );
+    await page.locator('[data-close="edit-dialog"]').click();
+    await page.evaluate(() => window.getSelection().removeAllRanges());
     await page
       .getByRole("button", { name: "Repetição: desligada", exact: true })
       .click();
