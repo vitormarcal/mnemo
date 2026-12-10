@@ -938,3 +938,9 @@ Alterações no adaptador Python exigem reiniciar o serviço.
 Dependência: [anki no PyPI](https://pypi.org/project/anki/), licenciada sob
 AGPL-3.0-or-later; [código-fonte oficial](https://github.com/ankitects/anki).
 A licença do código próprio do Mnemo ainda não foi definida.
+
+### Ordenação da playlist
+
+Em **Ordenar faixas**, escolha ordem manual, mais novos, mais antigos, mais ouvidos, menos ouvidos ou nunca ouvidos. As ordens de escuta incluem somente áudios já iniciados e abaixo da meta; escutas parciais também contam como iniciadas. A quantidade de escutas define a ordem, com o tempo ouvido como desempate. Nunca ouvidos exclui qualquer escuta parcial. Mais novos/antigos usam a data de cadastro e mantêm Concluídos na seção própria.
+
+A ordenação vale para toda a lista, incluindo páginas ainda não carregadas, tanto nos cards quanto na biblioteca. A preferência é salva por perfil e fonte, e a ordem manual fica preservada. Para arrastar e reorganizar, selecione **Ordem manual**.

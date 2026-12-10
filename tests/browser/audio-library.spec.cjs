@@ -1390,3 +1390,118 @@ test("editing a transcript card reloads saved pins and replaces audio without cr
   await expect(page.locator("#phrase-reverse")).toBeEnabled();
   await expect(page.locator("#phrase-current-audio")).toBeHidden();
 });
+
+for (const source of ["cards", "library"]) {
+  test(`playlist sorting uses full history, filters and pagination for ${source}`, async ({
+    page,
+  }) => {
+    const { base, headers } = await open(page);
+    const endpoint = source === "library" ? "audio-library" : "playlist";
+    for (let index = 0; index < 12; index++) {
+      const title = `Sort ${String(index).padStart(2, "0")}`;
+      const created = await page.request.post(
+        `${base}/${source === "library" ? "audio-library/upload" : "phrases/upload"}`,
+        {
+          headers,
+          multipart: {
+            audio: {
+              name: "sort.wav",
+              mimeType: "audio/wav",
+              buffer: wav(index + 1),
+            },
+            ...(source === "library"
+              ? { title }
+              : { question: title, answer: "Tradução" }),
+          },
+        },
+      );
+      expect(created.status()).toBe(201);
+    }
+    const all = await (
+      await page.request.get(
+        `${base}/${endpoint}?limit=100&sort=oldest&goal=10`,
+        { headers },
+      )
+    ).json();
+    const items = all.items;
+    for (const [index, count] of [
+      [0, 2],
+      [1, 4],
+      [2, 10],
+      [3, 0],
+    ]) {
+      const item = items[index];
+      for (let play = 0; play < Math.max(1, count); play++) {
+        const response = await page.request.post(
+          `${base}/${endpoint}/${item.note_id || item.id}/progress`,
+          {
+            headers,
+            data: {
+              version: item.version,
+              event_id: randomUUID(),
+              position: 0.5,
+              listened: 0.5,
+              completed: count > 0,
+              duration: index + 1,
+            },
+          },
+        );
+        expect(response.ok()).toBe(true);
+      }
+    }
+    if (source === "library") await library(page);
+    else await page.locator("#playlist-reload").click();
+    await expect(page.locator("#playlist-loading")).toBeHidden();
+    const names = () =>
+      page
+        .locator("#playlist-tracks .playlist-track-info strong")
+        .allTextContents();
+    async function sort(value) {
+      const response = page.waitForResponse(
+        (r) =>
+          r.request().method() === "GET" &&
+          r.url().includes(`${endpoint}?`) &&
+          new URL(r.url()).searchParams.get("sort") === value,
+      );
+      await page.locator("#playlist-sort").selectOption(value);
+      expect((await response).status()).toBe(200);
+      await expect(page.locator("#playlist-loading")).toBeHidden();
+    }
+    await sort("most_played");
+    expect(await names()).toEqual(["Sort 01", "Sort 00", "Sort 03"]);
+    await expect(page.locator("#playlist-completed")).toBeHidden();
+    await sort("least_played");
+    expect(await names()).toEqual(["Sort 03", "Sort 00", "Sort 01"]);
+    await sort("oldest");
+    expect((await names())[0]).toBe("Sort 00");
+    await sort("newest");
+    expect((await names())[0]).toBe("Sort 11");
+    const continuation = page.waitForResponse((r) =>
+      r.url().endsWith(`/${endpoint}/query`),
+    );
+    await page.locator("#playlist-more").click();
+    expect((await continuation).status()).toBe(200);
+    await expect(page.locator("#playlist-tracks .playlist-track")).toHaveCount(
+      11,
+    );
+    expect((await names()).at(-1)).toBe("Sort 00");
+    await sort("unheard");
+    expect(await names()).toEqual([
+      "Sort 11",
+      "Sort 10",
+      "Sort 09",
+      "Sort 08",
+      "Sort 07",
+      "Sort 06",
+      "Sort 05",
+      "Sort 04",
+    ]);
+    await page.reload();
+    await expect(page.locator("#playlist-sort")).toHaveValue("unheard");
+    await expect(page.locator("#playlist-tracks .playlist-track")).toHaveCount(
+      8,
+    );
+    await sort("manual");
+    await expect(page.locator(".playlist-drag-handle").first()).toBeEnabled();
+  });
+}

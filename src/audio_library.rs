@@ -44,6 +44,7 @@ pub struct AudioPage {
 }
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct AudioQuery {
+    pub sort: Option<String>,
     pub goal: Option<u64>,
     pub offset: Option<u32>,
     pub limit: Option<u32>,
@@ -51,6 +52,7 @@ pub struct AudioQuery {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AudioPageRequest {
+    pub sort: Option<String>,
     pub goal: u64,
     pub limit: Option<u32>,
     #[serde(default)]
@@ -94,13 +96,13 @@ fn limit(value: Option<u32>) -> Result<u32, ApiError> {
     }
     Ok(value)
 }
-#[utoipa::path(get,path="/v1/learners/{learner}/audio-library",params(("learner"=String,Path),("goal"=Option<u64>,Query),("offset"=Option<u32>,Query),("limit"=Option<u32>,Query)),responses((status=200,body=AudioPage),(status=401,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+#[utoipa::path(get,path="/v1/learners/{learner}/audio-library",params(("learner"=String,Path),("goal"=Option<u64>,Query),("sort"=Option<String>,Query),("offset"=Option<u32>,Query),("limit"=Option<u32>,Query)),responses((status=200,body=AudioPage),(status=401,body=crate::error::ErrorBody)),security(("bearer"=[])))]
 pub async fn list(
     State(state): State<AppState>,
     ApiPath(learner): ApiPath<String>,
     ApiQuery(query): ApiQuery<AudioQuery>,
 ) -> Result<Json<AudioPage>, ApiError> {
-    Ok(Json(state.engine.call("audio_library",Some(&learner),json!({"goal":query.goal,"offset":query.offset.unwrap_or(0),"limit":limit(query.limit)?})).await?))
+    Ok(Json(state.engine.call("audio_library",Some(&learner),json!({"goal":query.goal,"sort":query.sort,"offset":query.offset.unwrap_or(0),"limit":limit(query.limit)?})).await?))
 }
 #[utoipa::path(post,path="/v1/learners/{learner}/audio-library/query",params(("learner"=String,Path)),request_body=AudioPageRequest,responses((status=200,body=AudioPage),(status=401,body=crate::error::ErrorBody)),security(("bearer"=[])))]
 pub async fn page(
@@ -108,7 +110,7 @@ pub async fn page(
     ApiPath(learner): ApiPath<String>,
     ApiJson(input): ApiJson<AudioPageRequest>,
 ) -> Result<Json<AudioPage>, ApiError> {
-    Ok(Json(state.engine.call("audio_library",Some(&learner),json!({"goal":input.goal,"limit":limit(input.limit)?,"exclude_note_ids":input.exclude_audio_ids})).await?))
+    Ok(Json(state.engine.call("audio_library",Some(&learner),json!({"goal":input.goal,"limit":limit(input.limit)?,"exclude_note_ids":input.exclude_audio_ids,"sort":input.sort})).await?))
 }
 #[utoipa::path(patch,path="/v1/learners/{learner}/audio-library",params(("learner"=String,Path)),request_body=AudioEdit,responses((status=200,description="Audio queue saved"),(status=401,body=crate::error::ErrorBody)),security(("bearer"=[])))]
 pub async fn edit(

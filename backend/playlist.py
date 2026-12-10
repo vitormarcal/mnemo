@@ -127,6 +127,7 @@ class Playlist:
             ).fetchone()
             tracks.append(
                 {
+                    "_created": nid,
                     "note_id": str(nid),
                     "question": field_text(self.p.col, note["Question"]),
                     "answer": self.p.note_data(note)["content"]["answer"],
@@ -140,7 +141,15 @@ class Playlist:
         tracks.sort(key=lambda item: order.get(item["note_id"], len(order)))
         return tracks, settings
 
-    def page(self, deck_id=None, offset=0, limit=50, goal=None, exclude_note_ids=None):
+    def page(
+        self,
+        deck_id=None,
+        offset=0,
+        limit=50,
+        goal=None,
+        exclude_note_ids=None,
+        sort=None,
+    ):
         if type(offset) is not int or offset < 0 or not 1 <= limit <= 100:
             raise Error(422, "validation_error", "Invalid playlist page")
         if goal is not None and (type(goal) is not int or not 1 <= goal <= 2**53 - 1):
@@ -150,19 +159,52 @@ class Playlist:
             or not all(isinstance(nid, str) for nid in exclude_note_ids)
         ):
             raise Error(422, "validation_error", "Invalid playlist continuation")
+        sort = sort or "manual"
+        if sort not in (
+            "manual",
+            "newest",
+            "oldest",
+            "most_played",
+            "least_played",
+            "unheard",
+        ):
+            raise Error(422, "validation_error", "Invalid playlist sort")
+        if sort in ("most_played", "least_played") and goal is None:
+            raise Error(422, "validation_error", "A listening goal is required")
         tracks, settings = self.tracks(deck_id)
         excluded = set(settings["excluded"])
         visible = [t for t in tracks if t["note_id"] not in excluded]
+        excluded_count = len(tracks) - len(visible)
+        if sort in ("most_played", "least_played"):
+            visible = [
+                t
+                for t in visible
+                if t["plays"] < goal and (t["plays"] > 0 or t["listened"] > 0)
+            ]
+            visible.sort(
+                key=lambda t: (t["plays"], t["listened"], t["_created"], t["note_id"]),
+                reverse=sort == "most_played",
+            )
+        elif sort == "unheard":
+            visible = [t for t in visible if t["plays"] == 0 and t["listened"] == 0]
+            visible.sort(key=lambda t: (t["_created"], t["note_id"]), reverse=True)
+        elif sort in ("newest", "oldest"):
+            visible.sort(
+                key=lambda t: (t["_created"], t["note_id"]), reverse=sort == "newest"
+            )
         if goal is not None:
             # Classify the entire playlist before taking a page, not just its first rows.
             visible.sort(key=lambda track: track["plays"] >= goal)
         loaded = set(exclude_note_ids or [])
         remaining = [t for t in visible if t["note_id"] not in loaded]
         return {
-            "items": remaining[offset : offset + limit],
+            "items": [
+                {k: v for k, v in t.items() if not k.startswith("_")}
+                for t in remaining[offset : offset + limit]
+            ],
             "next_offset": offset + limit if offset + limit < len(remaining) else None,
             "total": len(visible),
-            "excluded": len(tracks) - len(visible),
+            "excluded": excluded_count,
             "duration": sum(t["duration"] or 0 for t in visible),
             "unknown_duration": sum(t["duration"] is None for t in visible),
             "listened": sum(t["listened"] for t in visible),

@@ -4,6 +4,29 @@
   if (!isPlaylistPage) return;
   const audio = $("playlist-audio");
   let completedOnly = false;
+  const sortModes = [
+    "manual",
+    "newest",
+    "oldest",
+    "most_played",
+    "least_played",
+    "unheard",
+  ];
+  let sortMode = "manual";
+  const sortKey = () => `mnemo.playlist.sort.${source}.${state.learner}`;
+  function updateSortUI() {
+    $("playlist-sort").value = sortMode;
+    $("playlist-sort-help").textContent = [
+      "most_played",
+      "least_played",
+    ].includes(sortMode)
+      ? "Somente áudios já iniciados e abaixo da meta. Desempate pelo tempo ouvido."
+      : sortMode === "unheard"
+        ? "Somente áudios sem nenhuma escuta, nem parcial."
+        : sortMode === "manual"
+          ? "Arraste as faixas para reorganizar."
+          : "Ordenação pela data de cadastro. Concluídos continuam em sua seção.";
+  }
   let transcriptKey = null,
     transcriptOpen = false;
   let storyDeepLink = new URLSearchParams(location.search).get("audio");
@@ -70,9 +93,17 @@
       updatePlayer();
     } else audio.pause();
   }
+  function matchesSort(track) {
+    const heard = track.plays > 0 || track.listened > 0;
+    if (["most_played", "least_played"].includes(sortMode))
+      return heard && track.plays < goal;
+    if (sortMode === "unheard") return !heard;
+    return true;
+  }
   function queueTracks() {
     return tracks
       .slice(0, visibleCount)
+      .filter(matchesSort)
       .filter((t) => (completedOnly ? t.plays >= goal : t.plays < goal));
   }
   function isQueued(track) {
@@ -1283,7 +1314,9 @@
     const displayed = [
       ...tracks.filter((t) => t.plays < goal),
       ...tracks.filter((t) => t.plays >= goal),
-    ].slice(0, visibleCount);
+    ]
+      .slice(0, visibleCount)
+      .filter(matchesSort);
     displayed.forEach((track) => {
       const row = element("li", "playlist-track");
       const completed = track.plays >= goal;
@@ -1385,6 +1418,9 @@
       );
       const handle = dragHandle(row, track);
       if (completed) handle.replaceChildren(icon("check"));
+      handle.disabled = sortMode !== "manual";
+      if (handle.disabled)
+        handle.title = "Selecione Ordem manual para reorganizar";
       row.append(handle, play, info, length, controls);
       (track.plays >= goal ? completedList : list).append(row);
     });
@@ -1405,6 +1441,15 @@
     $("playlist-more-label").textContent = loading
       ? "Carregando…"
       : `Carregar mais ${Math.min(10, Math.max(0, total - displayed.length))}`;
+    $("playlist-empty").textContent = [
+      "most_played",
+      "least_played",
+      "unheard",
+    ].includes(sortMode)
+      ? "Nenhum áudio corresponde a esta opção. Escolha outra ordenação para ver suas faixas."
+      : scopeIsLibrary()
+        ? "Sua biblioteca está vazia. Adicione um áudio para começar a ouvir."
+        : "Nenhum áudio nesta playlist. Adicione áudio aos cards na página Frases ou selecione outro baralho.";
     $("playlist-empty").hidden = total > 0;
     $("playlist-more").hidden =
       nextOffset === null && tracks.length <= visibleCount;
@@ -1414,7 +1459,8 @@
     if (!context || loading) return;
     const token = generation,
       scope = { ...context },
-      requestedGoal = goal;
+      requestedGoal = goal,
+      requestedSort = sortMode;
     loading = true;
     $("playlist-loading").hidden = false;
     $("playlist-more").disabled = true;
@@ -1424,6 +1470,7 @@
       limit: "10",
       offset: "0",
       goal: String(requestedGoal),
+      sort: requestedSort,
     });
     if (scope.deckId) query.set("deck_id", scope.deckId);
     try {
@@ -1437,13 +1484,19 @@
               body: {
                 deck_id: scope.deckId || null,
                 goal: requestedGoal,
+                sort: requestedSort,
                 limit: 10,
                 exclude_note_ids: tracks.map((t) => t.note_id),
               },
             }
           : {}),
       });
-      if (token !== generation || requestedGoal !== goal) return;
+      if (
+        token !== generation ||
+        requestedGoal !== goal ||
+        requestedSort !== sortMode
+      )
+        return;
       const data = normalizePage(scope, raw);
       tracks = append
         ? [
@@ -1517,7 +1570,7 @@
         $("playlist-more").disabled = false;
         $("playlist-more-label").textContent =
           `Carregar mais ${Math.min(10, Math.max(0, total - Math.min(visibleCount, tracks.length)))}`;
-        if (requestedGoal !== goal) page();
+        if (requestedGoal !== goal || requestedSort !== sortMode) page();
       }
     }
   }
@@ -1725,6 +1778,12 @@
     controller?.abort();
     controller = new AbortController();
     context = fresh;
+    sortMode = "manual";
+    try {
+      const saved = localStorage.getItem(sortKey());
+      if (sortModes.includes(saved)) sortMode = saved;
+    } catch {}
+    updateSortUI();
     gapSeconds = readGap();
     $("playlist-gap").value = String(gapSeconds);
     updateSourceUI();
@@ -1875,6 +1934,17 @@
       localStorage.setItem(gapKey(), String(value));
     } catch {}
     if (pendingNext) automaticNext(pendingNext, true);
+  });
+  $("playlist-sort").addEventListener("change", () => {
+    record();
+    sortMode = $("playlist-sort").value;
+    try {
+      localStorage.setItem(sortKey(), sortMode);
+    } catch {}
+    updateSortUI();
+    completedOnly = false;
+    visibleCount = 10;
+    if (!loading) page();
   });
   $("playlist-goal").addEventListener("input", (event) =>
     event.target.setCustomValidity(""),

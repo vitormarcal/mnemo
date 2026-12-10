@@ -398,6 +398,7 @@ pub struct StatisticsCalendar {
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct PlaylistQuery {
+    pub sort: Option<String>,
     pub goal: Option<u64>,
     pub deck_id: Option<String>,
     pub offset: Option<u32>,
@@ -453,6 +454,7 @@ pub struct ListeningProgress {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PlaylistPageRequest {
+    pub sort: Option<String>,
     pub deck_id: Option<String>,
     pub goal: u64,
     pub limit: Option<u32>,

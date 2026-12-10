@@ -174,6 +174,66 @@ class PlaylistTests(unittest.TestCase):
                     "playlist_edit", action="move", note_id=original[2], **destinations
                 )
 
+    def test_sorting_filters_and_global_pagination_preserve_manual_order(self):
+        for index in range(16):
+            self.create(f"Sort {index}")
+        tracks = self.call("playlist", limit=100)["items"]
+        original = [t["note_id"] for t in tracks]
+        for index, track in enumerate(tracks):
+            # Partial listening counts as heard even with zero completed plays.
+            for play in range(index % 4):
+                event = self.event(track)
+                event["event_id"] = f"sort-{index}-{play}"
+                self.call("playlist_progress", **event)
+        partial = tracks[0]
+        self.call(
+            "playlist_progress",
+            note_id=partial["note_id"],
+            version=partial["version"],
+            event_id="partial-sort",
+            listened=0.5,
+            position=0.5,
+            completed=False,
+        )
+        newest = self.call("playlist", goal=3, sort="newest", limit=100)
+        oldest = self.call("playlist", goal=3, sort="oldest", limit=100)
+        pending = [t["note_id"] for t in newest["items"] if t["plays"] < 3]
+        self.assertEqual(pending, sorted(pending, key=int, reverse=True))
+        oldest_pending = [t["note_id"] for t in oldest["items"] if t["plays"] < 3]
+        self.assertEqual(oldest_pending, list(reversed(pending)))
+        for mode in ("most_played", "least_played"):
+            page = self.call("playlist", goal=3, sort=mode, limit=2)
+            remaining = self.call(
+                "playlist",
+                goal=3,
+                sort=mode,
+                limit=100,
+                exclude_note_ids=[t["note_id"] for t in page["items"]],
+            )
+            combined = page["items"] + remaining["items"]
+            expected = self.call("playlist", goal=3, sort=mode, limit=100)["items"]
+            self.assertEqual(combined, expected)
+            self.assertTrue(
+                all(
+                    t["plays"] < 3 and (t["plays"] > 0 or t["listened"] > 0)
+                    for t in expected
+                )
+            )
+            counts = [(t["plays"], t["listened"]) for t in expected]
+            self.assertEqual(counts, sorted(counts, reverse=mode == "most_played"))
+            self.assertEqual(page["excluded"], 0)
+            self.assertTrue(any(t["note_id"] == partial["note_id"] for t in expected))
+        unheard = self.call("playlist", goal=3, sort="unheard", limit=100)
+        self.assertTrue(
+            all(t["plays"] == 0 and t["listened"] == 0 for t in unheard["items"])
+        )
+        self.assertEqual(unheard["total"], 3)
+        self.assertEqual(
+            [t["note_id"] for t in self.call("playlist", limit=100)["items"]], original
+        )
+        with self.assertRaises(Error):
+            self.call("playlist", goal=3, sort="invalid")
+
     def test_goal_priority_before_pagination_and_continuation_after_completions(self):
         for index in range(25):
             self.create(f"Track {index}")

@@ -499,6 +499,20 @@
             </button>
           </div>
         </div>
+        <div class="playlist-order">
+          <label for="playlist-sort">Ordenar faixas</label>
+          <select id="playlist-sort" aria-describedby="playlist-sort-help">
+            <option value="manual">Ordem manual</option>
+            <option value="newest">Mais novos</option>
+            <option value="oldest">Mais antigos</option>
+            <option value="most_played">Mais ouvidos · abaixo da meta</option>
+            <option value="least_played">Menos ouvidos · já iniciados</option>
+            <option value="unheard">Nunca ouvidos</option>
+          </select>
+          <p id="playlist-sort-help" class="field-help">
+            Na ordem manual, arraste as faixas para reorganizar.
+          </p>
+        </div>
         <p id="playlist-loading" role="status">Carregando áudios…</p>
         <p id="playlist-empty" class="playlist-empty" hidden>
           Nenhum áudio nesta playlist. Adicione áudio aos cards na página Frases

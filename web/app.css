@@ -3192,3 +3192,11 @@ body:not(.library-page) .stat {
   width: 100%;
   margin-bottom: 16px;
 }
+
+.playlist-order {
+  margin: 12px 0 20px;
+}
+.playlist-order select {
+  width: 100%;
+  max-width: 360px;
+}

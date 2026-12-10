@@ -412,7 +412,7 @@ class AudioLibrary(Playlist):
                 self.file_path(row)
             except Error:
                 continue
-            tracks.append(self.track(row))
+            tracks.append({**self.track(row), "_created": row["created"]})
         tracks.sort(key=lambda track: order.get(track["note_id"], len(order)))
         return tracks, settings
 
