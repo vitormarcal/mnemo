@@ -682,47 +682,6 @@
     }
     return sum;
   }
-  let transcriptClip = null,
-    transcriptClipTimer = null,
-    transcriptEndGuard = false;
-  function clearTranscriptClip() {
-    clearTimeout(transcriptClipTimer);
-    transcriptClipTimer = null;
-    transcriptClip = null;
-    transcriptEndGuard = false;
-  }
-  function finishTranscriptClip() {
-    clearTimeout(transcriptClipTimer);
-    transcriptClipTimer = null;
-    transcriptClip = null;
-    audio.pause();
-    notice(
-      "playlist-playback-status",
-      "Fim do trecho do card. Reproduza para continuar a história.",
-    );
-    updatePlayer();
-  }
-  function armTranscriptClip() {
-    clearTimeout(transcriptClipTimer);
-    if (
-      !transcriptClip ||
-      audio.paused ||
-      transcriptClip.token !== playGeneration
-    )
-      return;
-    const remaining =
-      (transcriptClip.end - audio.currentTime) / audio.playbackRate;
-    if (remaining <= 0.02) {
-      finishTranscriptClip();
-      return;
-    }
-    transcriptClipTimer = setTimeout(() => {
-      if (!transcriptClip || audio.paused) return;
-      if (audio.currentTime >= transcriptClip.end - 0.03)
-        finishTranscriptClip();
-      else armTranscriptClip();
-    }, remaining * 1000);
-  }
   async function playTranscriptClip(clip) {
     if (!scopeIsLibrary() || !selected) return;
     const track = selected;
@@ -730,27 +689,25 @@
     cancelGap();
     queuedNext = null;
     audio.pause();
-    clearTranscriptClip();
     if (!audio.getAttribute("src") || audio.readyState < 1) {
-      await choose(track, true, false, clip);
+      await choose(track, true, false, clip.start);
       return;
     }
     const token = playGeneration;
-    transcriptClip = { ...clip, token };
-    transcriptEndGuard = true;
     audio.currentTime = clip.start;
     checkpoint();
-    notice("playlist-playback-status", "Reproduzindo o trecho do card.");
+    notice(
+      "playlist-playback-status",
+      "Reproduzindo a partir do trecho do card.",
+    );
     try {
       await audio.play();
-      if (token === playGeneration) armTranscriptClip();
     } catch {
       if (token === playGeneration)
         notice("playlist-error", "Toque em Reproduzir para ouvir o trecho.");
     }
   }
   function release() {
-    clearTranscriptClip();
     cancelGap();
     playGeneration++;
     downloadController?.abort();
@@ -1599,12 +1556,8 @@
       if (token === generation) render();
     }
   }
-  async function choose(track, autoplay, fromStart = false, clip = null) {
+  async function choose(track, autoplay, fromStart = false, startAt = null) {
     release();
-    if (clip) {
-      transcriptClip = { ...clip, token: playGeneration };
-      transcriptEndGuard = true;
-    }
     selected = track;
     if (shuffle) shufflePlayed.add(track.note_id);
     notice("playlist-playback-status", "");
@@ -1634,13 +1587,14 @@
       audio.src = objectUrl;
       audio.onloadedmetadata = () => {
         if (token !== playGeneration) return;
-        audio.currentTime = clip
-          ? clip.start
-          : !fromStart &&
-              track.position > 0 &&
-              track.position < audio.duration - 0.25
-            ? track.position
-            : 0;
+        audio.currentTime =
+          startAt !== null
+            ? startAt
+            : !fromStart &&
+                track.position > 0 &&
+                track.position < audio.duration - 0.25
+              ? track.position
+              : 0;
         checkpoint();
         account();
         updatePlayer();
@@ -1661,7 +1615,6 @@
     }
   }
   async function toggle() {
-    if (transcriptEndGuard && !transcriptClip) clearTranscriptClip();
     if (pendingNext) {
       pausePlayback();
       return;
@@ -1810,21 +1763,6 @@
     sync();
   }
   audio.addEventListener("timeupdate", account);
-  audio.addEventListener("timeupdate", () => {
-    if (transcriptClip && audio.currentTime >= transcriptClip.end)
-      finishTranscriptClip();
-  });
-  audio.addEventListener("playing", armTranscriptClip);
-  audio.addEventListener("ratechange", armTranscriptClip);
-  audio.addEventListener("seeked", armTranscriptClip);
-  audio.addEventListener("seeking", () => {
-    if (
-      transcriptClip &&
-      (audio.currentTime < transcriptClip.start - 0.05 ||
-        audio.currentTime > transcriptClip.end + 0.05)
-    )
-      clearTranscriptClip();
-  });
   audio.addEventListener("seeking", checkpoint);
   audio.addEventListener("seeked", checkpoint);
   audio.addEventListener("play", () => {
@@ -1832,18 +1770,12 @@
     updatePlayer();
   });
   audio.addEventListener("pause", () => {
-    clearTimeout(transcriptClipTimer);
     account();
     record();
     updatePlayer();
   });
   audio.addEventListener("ended", async () => {
     account();
-    if (transcriptEndGuard) {
-      finishTranscriptClip();
-      record(false);
-      return;
-    }
     record(
       Number.isFinite(audio.duration) && covered() >= audio.duration * 0.9,
     );

@@ -893,7 +893,7 @@ test("trim pins support touch dragging and zoom on long stories", async ({
 });
 
 for (const end of [2, 4]) {
-  test(`saved transcript anchors highlight only the exact occurrence and replay to ${end}s`, async ({
+  test(`saved transcript anchors highlight the exact occurrence and continue after the ${end}s boundary`, async ({
     page,
   }) => {
     const { base, headers } = await open(page);
@@ -999,24 +999,27 @@ for (const end of [2, 4]) {
     await expect(page.locator(".transcript-card-mark")).toHaveClass(
       /is-playing/,
     );
-    await expect
-      .poll(
-        () => page.locator("#playlist-audio").evaluate((audio) => audio.paused),
-        { timeout: 6000 },
-      )
-      .toBe(true);
-    expect(
-      await page
-        .locator("#playlist-audio")
-        .evaluate((audio) => audio.currentTime),
-    ).toBeLessThanOrEqual(end + 0.2);
-    await expect(page.locator(".transcript-card-mark")).not.toHaveClass(
-      /is-playing/,
-    );
+    if (end === 2) {
+      await expect
+        .poll(() =>
+          page
+            .locator("#playlist-audio")
+            .evaluate((audio) => audio.currentTime),
+        )
+        .toBeGreaterThan(2.2);
+      expect(
+        await page.locator("#playlist-audio").evaluate((audio) => audio.paused),
+      ).toBe(false);
+      await expect(page.locator(".transcript-card-mark")).not.toHaveClass(
+        /is-playing/,
+      );
+    }
+    await expect(page.locator("#playlist-title")).toHaveText("Other story", {
+      timeout: 7000,
+    });
+    await page.reload();
     await expect(page.locator("#playlist-title")).toHaveText("Repeated story");
-    await expect(page.locator("#playlist-playback-status")).toContainText(
-      "Fim do trecho do card",
-    );
+    await page.locator("#playlist-transcript-toggle").click();
     await selectTranscript(page, start, start + text.length);
     await expect(page.locator("#transcript-play-selection")).toBeVisible();
     await page.locator("#transcript-play-selection").click();
@@ -1025,13 +1028,9 @@ for (const end of [2, 4]) {
         page.locator("#playlist-audio").evaluate((audio) => !audio.paused),
       )
       .toBe(true);
-    await expect
-      .poll(
-        () => page.locator("#playlist-audio").evaluate((audio) => audio.paused),
-        { timeout: 6000 },
-      )
-      .toBe(true);
-    await expect(page.locator("#playlist-title")).toHaveText("Repeated story");
+    await expect(page.locator("#playlist-title")).toHaveText("Other story", {
+      timeout: 7000,
+    });
   });
 }
 

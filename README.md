@@ -252,9 +252,9 @@ e não criam um card incompleto. O limite de áudio do card continua em 10 MB.
 
 Os trechos que já geraram cards recebem um sublinhado discreto na transcrição.
 Quando o card usa um recorte da história, toque no trecho sublinhado para
-reproduzir esse intervalo no player principal. Também é possível selecionar
-o texto e usar **Ouvir trecho**. A reprodução para no fim do intervalo e não
-avança a playlist, mesmo com repetição ligada.
+iniciar a reprodução naquele ponto no player principal. Também é possível selecionar
+o texto e usar **Ouvir trecho**. A história continua após a frase e, ao terminar,
+a playlist segue suas configurações normais de avanço e repetição.
 
 Durante a reprodução, os trechos com tempos salvos ganham um fundo verde suave
 ao chegar ao intervalo correspondente. O destaque acompanha reprodução normal,
