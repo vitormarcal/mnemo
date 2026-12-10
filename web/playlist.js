@@ -1158,7 +1158,14 @@
           selected?.note_id !== excerpt.audio_id
         )
           return;
-        openEdit({ note });
+        openPhraseForEdit(note, {
+          ...excerpt,
+          position: audio.currentTime,
+          duration: Number.isFinite(audio.duration)
+            ? audio.duration
+            : selected.duration,
+          audioUrl: audio.getAttribute("src"),
+        });
       } catch (error) {
         notice("playlist-playback-status", error.message);
       }
@@ -1197,8 +1204,19 @@
     renderTranscriptAnnotations(selected?.transcript || "");
     ensureTranscriptAnnotations(true);
   });
-  $("transcript-view-card").addEventListener("click", () => {
-    if (createdStoryCard) openEdit(createdStoryCard);
+  $("transcript-view-card").addEventListener("click", async () => {
+    if (!createdStoryCard) return;
+    const learner = context.learner;
+    const noteId = createdStoryCard.note.id;
+    try {
+      const note = await request(
+        `/learners/${encodeURIComponent(learner)}/notes/${encodeURIComponent(noteId)}`,
+        { global: true },
+      );
+      if (context.learner === learner) openPhraseForEdit(note);
+    } catch (error) {
+      notice("playlist-playback-status", error.message);
+    }
   });
   function updateTranscript() {
     const key = selected

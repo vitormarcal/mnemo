@@ -867,7 +867,7 @@
       <form id="phrase-form">
         <div class="dialog-heading">
           <div>
-            <h2>Adicionar frase</h2>
+            <h2 id="phrase-dialog-title">Adicionar frase</h2>
           </div>
           <button
             type="button"
@@ -879,6 +879,16 @@
           </button>
         </div>
         <p id="phrase-source" class="dialog-description" hidden></p>
+        <p id="phrase-edit-help" class="field-help" hidden>
+          O baralho, os sentidos e o histórico de revisões serão preservados. O
+          áudio atual é mantido se você não escolher uma substituição.
+        </p>
+        <audio
+          id="phrase-current-audio"
+          controls
+          hidden
+          aria-label="Áudio atual do card"
+        ></audio>
         <fieldset id="phrase-fields" class="plain-fields">
           <label for="phrase-deck">Baralho</label
           ><select id="phrase-deck" name="deck_id"></select>

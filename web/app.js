@@ -903,6 +903,8 @@ let phraseCheckController;
 let phraseCheckGeneration = 0;
 let duplicateFound = false;
 let phraseSaving = false;
+let phraseEditingNote = null;
+let phraseCurrentAudioUrl = null;
 
 function syncPhraseSaveButton() {
   $("save-phrase").disabled = phraseSaving || duplicateFound;
@@ -958,7 +960,8 @@ function schedulePhraseCheck(delay = 350) {
       )
         return;
       notice("phrase-check", "");
-      if (result.exists) showPhraseDuplicate(result.deck_name);
+      if (result.exists && result.note_id !== phraseEditingNote?.id)
+        showPhraseDuplicate(result.deck_name);
     } catch {
       if (
         generation !== phraseCheckGeneration ||
@@ -1247,7 +1250,10 @@ $("story-clip-enabled").addEventListener("change", async () => {
   const enabled = $("story-clip-enabled").checked;
   $("story-clip-editor").hidden = !enabled;
   $("phrase-audio").disabled = enabled;
-  if (enabled) $("audio-preview").pause();
+  if (enabled) {
+    $("audio-preview").pause();
+    $("phrase-current-audio").pause();
+  }
   speechUi.uploadChanged();
   stopClipPreview();
   if (!enabled || !phraseStorySource) return;
@@ -1284,14 +1290,18 @@ $("story-clip-enabled").addEventListener("change", async () => {
 clipPlayer.addEventListener("loadedmetadata", () => {
   if (!phraseStorySource || !Number.isFinite(clipPlayer.duration)) return;
   const duration = clipPlayer.duration;
+  const saved = phraseStorySource.clip;
   const start = Math.max(
     0,
-    Math.min(phraseStorySource.position || 0, duration - 0.1),
+    Math.min(saved?.start ?? phraseStorySource.position ?? 0, duration - 0.1),
   );
-  clipBounds = {
-    start: Math.floor(start * 10) / 10,
-    end: Math.floor(Math.min(duration, start + 5) * 10) / 10 || duration,
-  };
+  clipBounds = saved
+    ? { start, end: Math.min(duration, saved.end) }
+    : {
+        start: Math.floor(start * 10) / 10,
+        end: Math.floor(Math.min(duration, start + 5) * 10) / 10 || duration,
+      };
+
   focusClipSelection();
   clipPlayer.currentTime = start;
   $("story-clip-controls").disabled = false;
@@ -1364,16 +1374,95 @@ function openPhraseFromStory(story) {
   schedulePhraseCheck(0);
   $("phrase-answer").focus();
 }
-$("phrase-dialog").addEventListener("close", () => {
+async function openPhraseForEdit(note, selectedStory = null) {
+  clearStoryClip();
+  $("phrase-form").reset();
+  phraseEditingNote = note;
+  const source = note.source;
+  phraseStorySource = source
+    ? {
+        audio_id: source.audio_id,
+        title: source.title,
+        anchor: source.anchor,
+        clip: source.clip,
+        position: source.clip?.start || 0,
+        audioUrl:
+          source.audio_id === selectedStory?.audio_id
+            ? selectedStory.audioUrl
+            : null,
+      }
+    : selectedStory;
+  openPhraseDialog();
+  $("phrase-question").value = note.content.question;
+  $("phrase-answer").value = note.content.answer;
+  $("phrase-explanation").value = note.content.explanation || "";
+  $("phrase-reverse").checked = note.reverse_enabled;
+  $("generate-audio").checked = false;
+  speechUi.uploadChanged();
   if (phraseStorySource) {
+    storySourceLink($("phrase-source"), phraseStorySource);
+    $("story-clip-section").hidden = false;
+    if (source?.clip) {
+      clipBounds = { ...source.clip };
+      $("story-clip-enabled").checked = true;
+      $("story-clip-enabled").dispatchEvent(new Event("change"));
+    }
+  }
+  schedulePhraseCheck(0);
+  // Read the existing deck for display without moving either card.
+  request("/phrases/check", {
+    method: "POST",
+    body: { question: note.content.question },
+  })
+    .then((result) => {
+      if (phraseEditingNote !== note) return;
+      const option = [...$("phrase-deck").options].find(
+        (o) => o.textContent === result.deck_name,
+      );
+      if (option) $("phrase-deck").value = option.value;
+      speechUi.openEditor();
+    })
+    .catch(() => {});
+  if (note.content.audio_url) {
+    try {
+      const blob = await request(`/notes/${note.id}/audio`, { raw: true });
+      if (phraseEditingNote !== note || !$("phrase-dialog").open) return;
+      phraseCurrentAudioUrl = URL.createObjectURL(blob);
+      $("phrase-current-audio").src = phraseCurrentAudioUrl;
+      $("phrase-current-audio").hidden = false;
+    } catch (error) {
+      if (phraseEditingNote === note) notice("form-error", error.message);
+    }
+  }
+}
+$("phrase-dialog").addEventListener("close", () => {
+  $("phrase-current-audio").pause();
+  $("phrase-current-audio").removeAttribute("src");
+  $("phrase-current-audio").load();
+  $("phrase-current-audio").hidden = true;
+  if (phraseCurrentAudioUrl) URL.revokeObjectURL(phraseCurrentAudioUrl);
+  phraseCurrentAudioUrl = null;
+  if (phraseStorySource || phraseEditingNote) {
     $("phrase-form").reset();
     phraseStorySource = null;
   }
+  phraseEditingNote = null;
+  $("phrase-deck").disabled = false;
+  $("phrase-reverse").disabled = false;
   $("phrase-source").hidden = true;
   clearStoryClip();
   speechUi.uploadChanged();
 });
 function openPhraseDialog() {
+  $("phrase-dialog-title").textContent = phraseEditingNote
+    ? "Editar frase"
+    : "Adicionar frase";
+  $("save-phrase").firstChild.textContent = phraseEditingNote
+    ? "Salvar alterações "
+    : "Adicionar frase ";
+  $("phrase-edit-help").hidden = !phraseEditingNote;
+  $("phrase-deck").disabled = Boolean(phraseEditingNote);
+  $("phrase-reverse").disabled = Boolean(phraseEditingNote);
   if (state.data) renderDecks(state.data.decks);
   notice("form-error", "");
   notice("form-success", "");
@@ -1414,6 +1503,7 @@ $("phrase-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   if ($("save-phrase").disabled) return;
   const story = phraseStorySource;
+  const editing = phraseEditingNote;
   const values = new FormData(event.currentTarget);
   values.set("reverse", JSON.stringify($("phrase-reverse").checked));
   if (story) {
@@ -1427,7 +1517,14 @@ $("phrase-form").addEventListener("submit", async (event) => {
     return;
   }
   const clipping = Boolean(story && $("story-clip-enabled").checked);
-  if (clipping) {
+  const retainingClip = Boolean(
+    editing &&
+    clipping &&
+    story.clip &&
+    clipBounds.start === story.clip.start &&
+    clipBounds.end === story.clip.end,
+  );
+  if (clipping && !retainingClip) {
     try {
       values.set("source_clip", JSON.stringify(storyClipValues()));
       values.delete("audio");
@@ -1441,11 +1538,12 @@ $("phrase-form").addEventListener("submit", async (event) => {
   const speech = clipping ? null : speechUi.creationSettings();
   if (speech) values.set("speech", JSON.stringify(speech));
   $("phrase-fields").disabled = true;
-  $("save-phrase").firstChild.textContent = clipping
-    ? "Recortando áudio… "
-    : speech
-      ? "Gerando áudio… "
-      : "Salvando… ";
+  $("save-phrase").firstChild.textContent =
+    clipping && !retainingClip
+      ? "Recortando áudio… "
+      : speech
+        ? "Gerando áudio… "
+        : "Salvando… ";
   clearPhraseCheck();
   notice("form-error", "");
   notice("form-success", "");
@@ -1453,6 +1551,26 @@ $("phrase-form").addEventListener("submit", async (event) => {
   try {
     values.set("question", question);
     values.set("answer", answer);
+    if (editing) {
+      for (const name of ["deck_id", "reverse", "external_id"])
+        values.delete(name);
+      values.set("expected_revision", editing.revision);
+      if (editing.source) values.delete("source_anchor");
+      if (!clipping || retainingClip) {
+        values.delete("source_audio_id");
+        values.delete("source_anchor");
+      }
+      await request(`/notes/${editing.id}/edit-upload`, {
+        method: "POST",
+        body: values,
+        timeout: 60000,
+      });
+      $("phrase-dialog").close();
+      window.dispatchEvent(new Event("mnemo:notes-changed"));
+      toast("Card atualizado.");
+      await loadDashboard({ quiet: true });
+      return;
+    }
     const created = await request("/phrases/upload", {
       method: "POST",
       body: values,
@@ -1496,7 +1614,9 @@ $("phrase-form").addEventListener("submit", async (event) => {
   } finally {
     phraseSaving = false;
     $("phrase-fields").disabled = false;
-    $("save-phrase").firstChild.textContent = "Adicionar frase ";
+    $("save-phrase").firstChild.textContent = phraseEditingNote
+      ? "Salvar alterações "
+      : "Adicionar frase ";
     syncPhraseSaveButton();
     if (added && $("phrase-dialog").open) $("phrase-question").focus();
   }
@@ -1702,6 +1822,14 @@ $("deck-form").addEventListener("submit", async (event) => {
   } finally {
     $("save-deck").disabled = false;
   }
+});
+$("phrase-current-audio").addEventListener("play", () => {
+  stopClipPreview();
+  $("audio-preview").pause();
+});
+clipPlayer.addEventListener("play", () => {
+  $("phrase-current-audio").pause();
+  $("audio-preview").pause();
 });
 let editorAudioUrl;
 function clearEditorAudio() {

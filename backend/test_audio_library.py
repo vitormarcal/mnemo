@@ -136,6 +136,91 @@ class AudioLibraryTests(unittest.TestCase):
             data,
         )
 
+    def test_edit_recuts_existing_note_preserving_reviews_and_anchor(self):
+        story = self.upload(seconds=4, transcript="A story sentence.")
+        anchor = {
+            "start": 0,
+            "end": 17,
+            "text": "A story sentence.",
+            "version": story["transcript_version"],
+        }
+        phrase = self.call(
+            "create_phrase",
+            question="A story sentence.",
+            answer="Uma frase.",
+            reverse=True,
+            source_audio_id=story["id"],
+            source_anchor=anchor,
+            source_clip={"start": 0.5, "end": 1.5},
+        )
+        note_id, card_id = phrase["note"]["id"], phrase["card"]["id"]
+        preview = self.call("preview", card_id=card_id)
+        self.call(
+            "review",
+            card_id=card_id,
+            rating="good",
+            key="edit-clip-review",
+            expected_version=preview["version"],
+            review_token=preview["review_token"],
+        )
+        profile = self.backend.profile("listener")
+        cards_before = profile.col.db.all("SELECT * FROM cards ORDER BY id")
+        history_before = profile.col.db.all("SELECT * FROM revlog ORDER BY id")
+        note = self.call("note", note_id=note_id)
+        original = self.call("audio", note_id=note_id)["data"]
+        args = dict(
+            note_id=note_id,
+            question="A revised sentence.",
+            answer="Uma tradução revisada.",
+            expected_revision=note["revision"],
+            preserve_audio=True,
+            source_clip={"start": 1, "end": 3},
+        )
+        with patch(
+            "backend.audio_library.AudioLibrary.clip",
+            side_effect=Error(422, "audio_clip_failed", "failed"),
+        ):
+            with self.assertRaises(Error):
+                self.call("edit_note", **args)
+        self.assertEqual(self.call("note", note_id=note_id), note)
+        updated = self.call("edit_note", **args)
+        self.assertEqual(updated["id"], note_id)
+        self.assertEqual(updated["source"]["anchor"], anchor)
+        self.assertEqual(updated["source"]["clip"], {"start": 1, "end": 3})
+        self.assertTrue(updated["reverse_enabled"])
+        self.assertNotEqual(self.call("audio", note_id=note_id)["data"], original)
+        self.assertEqual(
+            profile.col.db.all("SELECT * FROM cards ORDER BY id"), cards_before
+        )
+        self.assertEqual(
+            profile.col.db.all("SELECT * FROM revlog ORDER BY id"), history_before
+        )
+        with patch("backend.audio_library.AudioLibrary.clip") as cut:
+            with self.assertRaises(Error) as conflict:
+                self.call("edit_note", **args)
+            self.assertEqual(conflict.exception.code, "note_changed")
+            cut.assert_not_called()
+        retained = self.call(
+            "edit_note",
+            note_id=note_id,
+            question="Another text.",
+            answer="Outra tradução.",
+            expected_revision=updated["revision"],
+            preserve_audio=True,
+        )
+        self.assertEqual(retained["source"]["clip"], {"start": 1, "end": 3})
+        replaced = self.call(
+            "edit_note",
+            note_id=note_id,
+            question="Another text.",
+            answer="Outra tradução.",
+            expected_revision=retained["revision"],
+            preserve_audio=True,
+            audio=wav_audio(1),
+        )
+        self.assertNotIn("clip", replaced["source"])
+        self.assertEqual(replaced["source"]["anchor"], anchor)
+
     def test_invalid_clip_intervals_do_not_create_cards(self):
         story = self.upload(seconds=3)
         for clip in (

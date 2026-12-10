@@ -402,7 +402,19 @@ class Profile:
             raise Error(409, "note_changed", "Phrase changed; reload before editing")
         return note
 
-    def edit_note(self, note_id, question, answer, expected_revision, explanation=None):
+    def edit_note(
+        self,
+        note_id,
+        question,
+        answer,
+        expected_revision,
+        explanation=None,
+        audio=None,
+        source_clip=None,
+        preserve_audio=False,
+        source_audio_id=None,
+        source_anchor=None,
+    ):
         note = self.checked_note(note_id, expected_revision)
         question = valid_text(question, "question", 2000, multiline=True)
         answer = valid_text(answer, "answer", 2000, multiline=True)
@@ -417,13 +429,64 @@ class Profile:
             raise Error(
                 409, "duplicate_phrase", "Phrase already exists in this profile"
             )
-        if question != field_text(self.col, previous_question):
+        source = self.note_data(note)["source"]
+        if source_audio_id is not None:
+            if source and source["audio_id"] != source_audio_id:
+                raise Error(409, "note_changed", "A história de origem foi alterada.")
+            self.audio_library.item(source_audio_id)
+            if source_anchor is not None:
+                self.audio_library.validate_anchor(source_audio_id, source_anchor)
+        elif source_anchor is not None:
+            raise Error(422, "validation_error", "Informe a história de origem.")
+        if source_clip is not None:
+            if audio is not None:
+                raise Error(
+                    422, "validation_error", "Escolha apenas uma fonte de áudio."
+                )
+            clip_audio_id = source["audio_id"] if source else source_audio_id
+            if not clip_audio_id:
+                raise Error(
+                    422, "validation_error", "Este card não tem história de origem."
+                )
+            start, end = self.audio_library.validate_clip(clip_audio_id, source_clip)
+            source_clip = {"start": start, "end": end}
+            audio = self.audio_library.clip(clip_audio_id, source_clip)
+        filename = None
+        if audio is not None:
+            data, extension = audio_bytes(audio["data"], audio["content_type"])
+            filename = self.col.media.write_data(
+                f"mnemo-{uuid.uuid4()}.{extension}", data
+            )
+            note["Audio"] = f"[sound:{filename}]"
+        elif not preserve_audio and question != field_text(self.col, previous_question):
             note["Audio"] = ""
         note["Question"], note["Answer"] = (
             html.escape(question),
             write_answer(answer, explanation),
         )
-        self.col.update_note(note)
+        try:
+            self.col.update_note(note)
+        except Exception:
+            if filename:
+                self.col.media.trash_files([filename])
+            raise
+        if not source and source_audio_id is not None:
+            self.meta.execute(
+                "INSERT INTO phrase_sources(note_id,audio_id,title,anchor,clip) VALUES(?,?,?,?,NULL)",
+                (
+                    note.id,
+                    source_audio_id,
+                    self.audio_library.item(source_audio_id)["title"],
+                    json.dumps(source_anchor, ensure_ascii=False)
+                    if source_anchor is not None
+                    else None,
+                ),
+            )
+        if audio is not None:
+            self.meta.execute(
+                "UPDATE phrase_sources SET clip=? WHERE note_id=?",
+                (json.dumps(source_clip) if source_clip is not None else None, note.id),
+            )
         self.library = PhraseLibrary(self.col, self.model)
         self.playlist = Playlist(self)
         for cid in note.card_ids():
@@ -798,6 +861,9 @@ class Profile:
         except Exception:
             self.col.media.trash_files([filename])
             raise
+        self.meta.execute(
+            "UPDATE phrase_sources SET clip=NULL WHERE note_id=?", (note.id,)
+        )
         # Keep previous media available for native Anki undo/check-media operations.
         return self.note_data(note)
 

@@ -216,6 +216,8 @@ preservam os dois sentidos.
 
 ### Criar cards a partir da transcrição
 
+**Editar card** abre o mesmo formulário de cadastro, preenchido com frase, tradução, explicação e áudio atual. Os marcadores carregam o início e fim salvos e permitem recortar novamente a história; também é possível anexar outro arquivo ou gerar uma nova voz. Salvar atualiza o card existente e seus dois sentidos, preservando o baralho e o histórico. Sem escolher outro áudio, o atual é mantido. Alterações concorrentes impedem o salvamento inteiro.
+
 Ao selecionar uma frase já cadastrada, a ação mostra **Editar card**, com um aviso discreto. A edição usa o card existente e preserva seu histórico; a identificação considera o vínculo exato na transcrição ou uma frase igual já cadastrada no perfil.
 
 Na biblioteca de áudios, abra a transcrição e selecione um trecho de até

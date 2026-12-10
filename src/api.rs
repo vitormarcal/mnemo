@@ -114,6 +114,10 @@ pub fn routes() -> Router<AppState> {
             get(note).patch(edit_note).delete(delete_note),
         )
         .route(
+            "/learners/{learner}/notes/{id}/edit-upload",
+            post(upload_note_edit).layer(DefaultBodyLimit::max(MAX_AUDIO + 65536)),
+        )
+        .route(
             "/learners/{learner}/notes/{id}/audio/upload",
             post(upload_note_audio).layer(DefaultBodyLimit::max(MAX_AUDIO + 65536)),
         )
@@ -407,6 +411,127 @@ pub fn audio_type(data: &[u8]) -> Result<&'static str, ApiError> {
     } else {
         Err(ApiError::validation("Unsupported audio file"))
     }
+}
+
+#[derive(serde::Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FullNoteEdit {
+    question: String,
+    answer: String,
+    explanation: Option<String>,
+    expected_revision: String,
+    source_clip: Option<crate::models::SourceClip>,
+    source_audio_id: Option<String>,
+    source_anchor: Option<crate::models::TranscriptAnchor>,
+    speech: Option<SpeechSettings>,
+    #[serde(skip)]
+    #[allow(dead_code)]
+    #[schema(value_type=String,format=Binary)]
+    audio: Option<String>,
+}
+
+#[utoipa::path(post,path="/v1/learners/{learner}/notes/{id}/edit-upload",params(("learner"=String,Path),("id"=String,Path)),request_body(content=FullNoteEdit,content_type="multipart/form-data"),responses((status=200,body=Note),(status=409,body=crate::error::ErrorBody),(status=422,body=crate::error::ErrorBody),(status=413,body=crate::error::ErrorBody)),security(("bearer"=[])))]
+pub async fn upload_note_edit(
+    State(state): State<AppState>,
+    ApiPath((learner, id)): ApiPath<(String, String)>,
+    mut multipart: Multipart,
+) -> Result<Json<Note>, ApiError> {
+    let mut fields = serde_json::Map::new();
+    let mut audio = None;
+    let mut seen = HashSet::new();
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| ApiError::new(e.status(), "invalid_multipart", e.body_text()))?
+    {
+        let name = field.name().unwrap_or("").to_owned();
+        if !seen.insert(name.clone()) {
+            return Err(ApiError::validation("Duplicate form field"));
+        }
+        if name == "audio" {
+            let bytes = field
+                .bytes()
+                .await
+                .map_err(|e| ApiError::new(e.status(), "invalid_audio", e.body_text()))?;
+            if !bytes.is_empty() {
+                audio = Some(
+                    json!({"data":STANDARD.encode(&bytes),"content_type":audio_type(&bytes)?}),
+                );
+            }
+        } else if [
+            "question",
+            "answer",
+            "explanation",
+            "expected_revision",
+            "source_clip",
+            "source_audio_id",
+            "source_anchor",
+            "speech",
+        ]
+        .contains(&name.as_str())
+        {
+            let text = field
+                .text()
+                .await
+                .map_err(|e| ApiError::new(e.status(), "invalid_multipart", e.body_text()))?;
+            if text.chars().count() > (if name == "source_anchor" { 16000 } else { 2000 }) {
+                return Err(ApiError::validation("Form field too long"));
+            }
+            let value = if ["source_clip", "source_anchor", "speech"].contains(&name.as_str()) {
+                serde_json::from_str(&text)
+                    .map_err(|_| ApiError::validation("Invalid JSON form field"))?
+            } else {
+                Value::String(text)
+            };
+            fields.insert(name, value);
+        } else {
+            return Err(ApiError::validation("Unknown form field"));
+        }
+    }
+    let input: FullNoteEdit = serde_json::from_value(Value::Object(fields))
+        .map_err(|e| ApiError::validation(e.to_string()))?;
+    if input.expected_revision.len() != 64
+        || !input
+            .expected_revision
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit())
+    {
+        return Err(ApiError::validation("Invalid note revision"));
+    }
+    if input.source_clip.is_some() && (audio.is_some() || input.speech.is_some()) {
+        return Err(ApiError::validation("Escolha apenas uma fonte de áudio."));
+    }
+    if audio.is_none()
+        && let Some(settings) = input.speech
+    {
+        let current: Note = state
+            .engine
+            .call("note", Some(&learner), json!({"note_id":id}))
+            .await?;
+        if current.revision != input.expected_revision {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "note_changed",
+                "Phrase changed; reload before editing",
+            ));
+        }
+        audio = Some(synthesize(&state, &input.question, settings).await?);
+    }
+    Ok(Json(
+        state
+            .engine
+            .call(
+                "edit_note",
+                Some(&learner),
+                json!({
+                    "note_id":id,"question":input.question,"answer":input.answer,
+                    "explanation":input.explanation,"expected_revision":input.expected_revision,
+                    "source_clip":input.source_clip,"source_audio_id":input.source_audio_id,
+                    "source_anchor":input.source_anchor,"audio":audio,"preserve_audio":true,
+                }),
+            )
+            .await?,
+    ))
 }
 
 #[utoipa::path(post,path="/v1/learners/{learner}/phrases/upload",params(("learner"=String,Path)),request_body(content=MultipartPhrase,content_type="multipart/form-data"),responses((status=201,body=Phrase),(status=409,body=crate::error::ErrorBody),(status=413,body=crate::error::ErrorBody),(status=422,body=crate::error::ErrorBody),(status=401,body=crate::error::ErrorBody),(status=503,body=crate::error::ErrorBody)),security(("bearer"=[])))]

@@ -589,10 +589,12 @@ for (const mobile of [false, true]) {
       title: "The little fox",
     });
     await page.locator("#transcript-view-card").click();
-    await expect(page.locator("#edit-question")).toHaveValue(
+    await expect(page.locator("#phrase-question")).toHaveValue(
       "The little fox walked into the forest.",
     );
-    await expect(page.locator("#edit-source")).toContainText("The little fox");
+    await expect(page.locator("#phrase-source")).toContainText(
+      "The little fox",
+    );
     await page.keyboard.press("Escape");
     await select(39, transcript.length);
     await page.locator("#transcript-create-card").click();
@@ -600,7 +602,7 @@ for (const mobile of [false, true]) {
     await page.keyboard.press("Escape");
     await expect(page.locator("#playlist-transcript-text")).toBeVisible();
     await page.locator("#transcript-view-card").click();
-    await page.locator("#edit-source a").click();
+    await page.locator("#phrase-source a").click();
     await expect(page.locator("#playlist-title")).toHaveText("The little fox");
     await expect(page.locator("#playlist-transcript-text")).toBeVisible();
     await expect
@@ -657,14 +659,14 @@ test("story selections enforce card length and reuse duplicate validation", asyn
     "Esta frase já tem um card.",
   );
   await page.locator("#transcript-create-card").click();
-  await expect(page.locator("#edit-question")).toHaveValue(sentence);
-  await page.locator("#edit-answer").fill("Uma tradução revisada.");
+  await expect(page.locator("#phrase-question")).toHaveValue(sentence);
+  await page.locator("#phrase-answer").fill("Uma tradução revisada.");
   const saved = page.waitForResponse(
-    (r) => r.request().method() === "PATCH" && r.url().includes("/notes/"),
+    (r) => r.request().method() === "POST" && r.url().endsWith("/edit-upload"),
   );
-  await page.locator("#edit-form").evaluate((form) => form.requestSubmit());
+  await page.locator("#phrase-form").evaluate((form) => form.requestSubmit());
   expect((await saved).status()).toBe(200);
-  await expect(page.locator("#edit-dialog")).not.toBeVisible();
+  await expect(page.locator("#phrase-dialog")).not.toBeVisible();
   const phrases = await (
     await page.request.get(`${base}/phrases`, { headers })
   ).json();
@@ -974,11 +976,11 @@ for (const end of [2, 4]) {
       "Esta frase já tem um card.",
     );
     await page.locator("#transcript-create-card").click();
-    await expect(page.locator("#edit-dialog")).toBeVisible();
-    await expect(page.locator("#edit-question")).toHaveValue(
+    await expect(page.locator("#phrase-dialog")).toBeVisible();
+    await expect(page.locator("#phrase-question")).toHaveValue(
       "A custom card front.",
     );
-    await page.locator('[data-close="edit-dialog"]').click();
+    await page.locator('[data-close="phrase-dialog"]').first().click();
     await page.evaluate(() => window.getSelection().removeAllRanges());
     await page
       .getByRole("button", { name: "Repetição: desligada", exact: true })
@@ -1211,4 +1213,164 @@ test("card audio can be replaced by upload with preview, validation and conflict
     await page.request.get(audioPath, { headers }).then((r) => r.body()),
   ).toEqual(replacement);
   expect(await readCards()).toEqual(before);
+});
+
+test("editing a transcript card reloads saved pins and replaces audio without creating new cards", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { base, headers } = await open(page);
+  const text = "A story sentence.";
+  const uploaded = await page.request.post(`${base}/audio-library/upload`, {
+    headers,
+    multipart: {
+      audio: { name: "story.wav", mimeType: "audio/wav", buffer: wav(6) },
+      title: "Editable story",
+      transcript: text,
+    },
+  });
+  const story = await uploaded.json();
+  const anchor = {
+    start: 0,
+    end: text.length,
+    text,
+    version: story.transcript_version,
+  };
+  const created = await page.request.post(`${base}/phrases`, {
+    headers,
+    data: {
+      question: text,
+      answer: "Uma frase.",
+      explanation: "An explanation.",
+      reverse: true,
+      source_audio_id: story.id,
+      source_anchor: anchor,
+      source_clip: { start: 1, end: 3 },
+    },
+  });
+  expect(created.status()).toBe(201);
+  const original = await created.json();
+  await library(page);
+  await page.locator("#playlist-transcript-toggle").click();
+  async function edit() {
+    await selectTranscript(page, 0, text.length);
+    await expect(page.locator("#transcript-create-card")).toHaveText(
+      "Editar card",
+    );
+    await page.locator("#transcript-create-card").click();
+    await expect(page.locator("#phrase-dialog-title")).toHaveText(
+      "Editar frase",
+    );
+  }
+  await edit();
+  await expect(page.locator("#phrase-question")).toHaveValue(text);
+  await expect(page.locator("#phrase-answer")).toHaveValue("Uma frase.");
+  await expect(page.locator("#phrase-explanation")).toHaveValue(
+    "An explanation.",
+  );
+  await expect(page.locator("#phrase-reverse")).toBeChecked();
+  await expect(page.locator("#phrase-reverse")).toBeDisabled();
+  await expect(page.locator("#phrase-current-audio")).toBeVisible();
+  await expect(page.locator("#story-clip-enabled")).toBeChecked();
+  await expect(page.locator("#story-clip-pin-start")).toHaveAttribute(
+    "aria-valuenow",
+    "1",
+  );
+  await expect(page.locator("#story-clip-pin-end")).toHaveAttribute(
+    "aria-valuenow",
+    "3",
+  );
+  const unchangedResponse = page.waitForResponse((r) =>
+    r.url().endsWith("/edit-upload"),
+  );
+  await page.locator("#save-phrase").click();
+  const unchanged = await unchangedResponse;
+  expect(unchanged.status()).toBe(200);
+  expect((await unchanged.json()).revision).toBe(original.note.revision);
+  await expect(page.locator("#phrase-dialog")).not.toBeVisible();
+  await edit();
+  await expect(page.locator("#story-clip-controls")).toBeEnabled();
+  await page.locator('[data-clip-edge="start"][data-clip-step="0.1"]').click();
+  await page.locator('[data-clip-edge="end"][data-clip-step="0.1"]').click();
+  await page.locator("#phrase-answer").fill("Uma tradução revisada.");
+  async function save() {
+    const response = page.waitForResponse((r) =>
+      r.url().endsWith("/edit-upload"),
+    );
+    await page.locator("#save-phrase").click();
+    return await response;
+  }
+  const recut = await save();
+  expect(recut.status()).toBe(200);
+  const updated = await recut.json();
+  expect(updated.id).toBe(original.note.id);
+  expect(updated.source.anchor).toEqual(anchor);
+  expect(updated.source.clip).toEqual({ start: 1.1, end: 3.1 });
+  await expect(page.locator("#phrase-dialog")).not.toBeVisible();
+  await edit();
+  await expect(page.locator("#story-clip-pin-start")).toHaveAttribute(
+    "aria-valuenow",
+    "1.1",
+  );
+  await expect(page.locator("#story-clip-pin-end")).toHaveAttribute(
+    "aria-valuenow",
+    "3.1",
+  );
+  // A concurrent edit must reject the entire submitted change, including the new audio.
+  await page.request.patch(`${base}/notes/${updated.id}`, {
+    headers,
+    data: {
+      question: updated.content.question,
+      answer: "Changed elsewhere.",
+      expected_revision: updated.revision,
+    },
+  });
+  await page.locator('[data-clip-edge="end"][data-clip-step="0.1"]').click();
+  expect((await save()).status()).toBe(409);
+  await expect(page.locator("#phrase-dialog")).toBeVisible();
+  await expect(page.locator("#form-error")).toBeVisible();
+  await page.locator('[data-close="phrase-dialog"]').first().click();
+  const live = await (
+    await page.request.get(`${base}/notes/${updated.id}`, { headers })
+  ).json();
+  expect(live.source.clip).toEqual({ start: 1.1, end: 3.1 });
+  await edit();
+  await expect(page.locator("#phrase-answer")).toHaveValue(
+    "Changed elsewhere.",
+  );
+  await page.locator("#story-clip-enabled").uncheck();
+  const replacement = wav(1.5);
+  await page.locator("#phrase-audio").setInputFiles({
+    name: "replacement.wav",
+    mimeType: "audio/wav",
+    buffer: replacement,
+  });
+  const replaced = await save();
+  expect(replaced.status()).toBe(200);
+  expect((await replaced.json()).source.clip).toBeUndefined();
+  await expect(page.locator("#phrase-dialog")).not.toBeVisible();
+  const media = await page.request.get(`${base}/notes/${updated.id}/audio`, {
+    headers,
+  });
+  expect(await media.body()).toEqual(replacement);
+  const phrases = await (
+    await page.request.get(`${base}/phrases`, { headers })
+  ).json();
+  expect(phrases.items).toHaveLength(2);
+  expect(new Set(phrases.items.map((p) => p.note.id)).size).toBe(1);
+  await edit();
+  await expect(page.locator("#story-clip-enabled")).not.toBeChecked();
+  await expect(page.locator("#generate-audio")).not.toBeChecked();
+  await page.locator("#generate-audio").check();
+  expect((await save()).status()).toBe(200);
+  await expect(page.locator("#phrase-dialog")).not.toBeVisible();
+  // A later creation must start fresh, with neither editing mode nor previous audio.
+  await selectTranscript(page, 0, 7);
+  await page.locator("#transcript-create-card").click();
+  await expect(page.locator("#phrase-dialog-title")).toHaveText(
+    "Adicionar frase",
+  );
+  await expect(page.locator("#phrase-answer")).toHaveValue("");
+  await expect(page.locator("#phrase-reverse")).toBeEnabled();
+  await expect(page.locator("#phrase-current-audio")).toBeHidden();
 });

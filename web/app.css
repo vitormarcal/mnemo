@@ -3187,3 +3187,8 @@ body:not(.library-page) .stat {
 #speech-audio-choice {
   margin-bottom: 16px;
 }
+
+#phrase-current-audio {
+  width: 100%;
+  margin-bottom: 16px;
+}
