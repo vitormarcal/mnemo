@@ -1244,12 +1244,13 @@ test("editing a transcript card reloads saved pins and replaces audio without cr
       explanation: "An explanation.",
       reverse: true,
       source_audio_id: story.id,
-      source_anchor: anchor,
+
       source_clip: { start: 1, end: 3 },
     },
   });
   expect(created.status()).toBe(201);
   const original = await created.json();
+  expect(original.note.source.anchor).toBeUndefined();
   await library(page);
   await page.locator("#playlist-transcript-toggle").click();
   async function edit() {
@@ -1286,8 +1287,11 @@ test("editing a transcript card reloads saved pins and replaces audio without cr
   await page.locator("#save-phrase").click();
   const unchanged = await unchangedResponse;
   expect(unchanged.status()).toBe(200);
-  expect((await unchanged.json()).revision).toBe(original.note.revision);
+  const linked = await unchanged.json();
+  expect(linked.revision).toBe(original.note.revision);
+  expect(linked.source.anchor).toEqual(anchor);
   await expect(page.locator("#phrase-dialog")).not.toBeVisible();
+  await expect(page.locator(".transcript-card-mark")).toHaveText(text);
   await edit();
   await expect(page.locator("#story-clip-controls")).toBeEnabled();
   await page.locator('[data-clip-edge="start"][data-clip-step="0.1"]').click();

@@ -136,6 +136,48 @@ class AudioLibraryTests(unittest.TestCase):
             data,
         )
 
+    def test_edit_links_legacy_source_without_replacing_audio_or_saved_clip(self):
+        story = self.upload(seconds=4, transcript="A story sentence.")
+        phrase = self.call(
+            "create_phrase",
+            question="A story sentence.",
+            answer="Uma frase.",
+            source_audio_id=story["id"],
+            source_clip={"start": 0, "end": 3.5},
+        )
+        note = phrase["note"]
+        anchor = {
+            "start": 0,
+            "end": 17,
+            "text": "A story sentence.",
+            "version": story["transcript_version"],
+        }
+        audio = self.call("audio", note_id=note["id"])
+        updated = self.call(
+            "edit_note",
+            note_id=note["id"],
+            question=note["content"]["question"],
+            answer=note["content"]["answer"],
+            expected_revision=note["revision"],
+            preserve_audio=True,
+            source_audio_id=story["id"],
+            source_anchor=anchor,
+        )
+        self.assertEqual(updated["source"]["anchor"], anchor)
+        self.assertEqual(updated["source"]["clip"], {"start": 0, "end": 3.5})
+        self.assertEqual(updated["revision"], note["revision"])
+        self.assertEqual(self.call("audio", note_id=note["id"]), audio)
+        self.assertEqual(
+            self.call("audio_library_annotations", audio_id=story["id"]),
+            [
+                {
+                    "note_id": note["id"],
+                    "anchor": anchor,
+                    "clip": {"start": 0, "end": 3.5},
+                }
+            ],
+        )
+
     def test_edit_recuts_existing_note_preserving_reviews_and_anchor(self):
         story = self.upload(seconds=4, transcript="A story sentence.")
         anchor = {

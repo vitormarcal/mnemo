@@ -1383,7 +1383,11 @@ async function openPhraseForEdit(note, selectedStory = null) {
     ? {
         audio_id: source.audio_id,
         title: source.title,
-        anchor: source.anchor,
+        anchor:
+          source.anchor ||
+          (source.audio_id === selectedStory?.audio_id
+            ? selectedStory.anchor
+            : null),
         clip: source.clip,
         position: source.clip?.start || 0,
         audioUrl:
@@ -1555,8 +1559,9 @@ $("phrase-form").addEventListener("submit", async (event) => {
       for (const name of ["deck_id", "reverse", "external_id"])
         values.delete(name);
       values.set("expected_revision", editing.revision);
-      if (editing.source) values.delete("source_anchor");
-      if (!clipping || retainingClip) {
+      if (editing.source?.anchor) values.delete("source_anchor");
+      const linkingSelection = !editing.source?.anchor && story?.anchor;
+      if ((!clipping || retainingClip) && !linkingSelection) {
         values.delete("source_audio_id");
         values.delete("source_anchor");
       }

@@ -482,6 +482,11 @@ class Profile:
                     else None,
                 ),
             )
+        if source and not source.get("anchor") and source_anchor is not None:
+            self.meta.execute(
+                "UPDATE phrase_sources SET anchor=? WHERE note_id=? AND anchor IS NULL",
+                (json.dumps(source_anchor, ensure_ascii=False), note.id),
+            )
         if audio is not None:
             self.meta.execute(
                 "UPDATE phrase_sources SET clip=? WHERE note_id=?",
