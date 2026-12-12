@@ -1505,3 +1505,80 @@ for (const source of ["cards", "library"]) {
     await expect(page.locator(".playlist-drag-handle").first()).toBeEnabled();
   });
 }
+
+test("failed progress backs off and focus does not duplicate pending annotations", async ({
+  page,
+}) => {
+  const { base, profile, headers } = await open(page);
+  await library(page);
+  await add(page, [
+    { name: "retry.wav", mimeType: "audio/wav", buffer: wav(2) },
+  ]);
+  const data = await (
+    await page.request.get(`${base}/audio-library`, { headers })
+  ).json();
+  const track = data.items[0];
+  await page.evaluate(
+    ({ profile, track }) => {
+      const event = {
+        scope: { learner: profile, source: "library", deckId: "" },
+        note_id: track.id,
+        body: {
+          event_id: crypto.randomUUID(),
+          version: track.version,
+          position: 0,
+          listened: 1,
+          completed: false,
+          duration: 2,
+        },
+      };
+      localStorage.setItem(
+        `mnemo.playlist.event.${event.body.event_id}`,
+        JSON.stringify(event),
+      );
+    },
+    { profile, track },
+  );
+  let progressRequests = 0;
+  let annotationRequests = 0;
+  const eventIds = new Set();
+  await page.route("**/audio-library/*/progress", async (route) => {
+    progressRequests++;
+    eventIds.add(route.request().postDataJSON().event_id);
+    await route.abort();
+  });
+  await page.route("**/audio-library/*/annotations", async (route) => {
+    annotationRequests++;
+    // Keep the request pending until the test explicitly releases it.
+    await new Promise((resolve) => {
+      releaseAnnotations = resolve;
+    });
+    await route.fulfill({ json: [] });
+  });
+  let releaseAnnotations;
+  await page.clock.install();
+  await page.reload();
+  await expect.poll(() => progressRequests).toBe(1);
+  await expect.poll(() => annotationRequests).toBe(1);
+  await expect(page.locator("#playlist-save-error")).toContainText(
+    "Escuta guardada",
+  );
+  await page.evaluate(() => {
+    for (let i = 0; i < 5; i++) window.dispatchEvent(new Event("focus"));
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.clock.fastForward(20000);
+  expect(progressRequests).toBe(1);
+  expect(annotationRequests).toBe(1);
+  await page.clock.fastForward(20000);
+  await expect.poll(() => progressRequests).toBe(2);
+  await expect(page.locator("#playlist-save-error")).toContainText(
+    "Escuta guardada",
+  );
+  await page.clock.fastForward(40000);
+  expect(progressRequests).toBe(2);
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect.poll(() => progressRequests).toBe(3);
+  expect(eventIds.size).toBe(1);
+  releaseAnnotations();
+});

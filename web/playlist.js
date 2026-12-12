@@ -582,8 +582,10 @@
       );
     }
   };
+  let syncFailures = 0,
+    syncRetryAt = 0;
   async function sync() {
-    if (syncing || !pending.length) return;
+    if (syncing || !pending.length || Date.now() < syncRetryAt) return;
     syncing = true;
     try {
       while (pending.length) {
@@ -607,12 +609,18 @@
             );
             continue;
           }
+          syncFailures++;
+          syncRetryAt =
+            Date.now() +
+            Math.min(300000, 30000 * 2 ** Math.min(syncFailures - 1, 4));
           notice(
             "playlist-save-error",
             "Escuta guardada neste navegador. Vamos tentar sincronizar novamente quando houver conexão.",
           );
           return;
         }
+        syncFailures = 0;
+        syncRetryAt = 0;
         pending.shift();
         try {
           localStorage.removeItem(eventPrefix + event.body.event_id);
@@ -630,6 +638,12 @@
   }
   function record(completed = false) {
     if (!selected || !context || (!unsaved && !completed && !audio.src)) return;
+    if (
+      !unsaved &&
+      !completed &&
+      Math.max(0, Number(audio.currentTime) || 0) === selected.position
+    )
+      return;
     while (unsaved > 60) {
       pending.push({
         scope: { ...context },
@@ -821,7 +835,9 @@
   let annotationKey = null,
     transcriptAnnotations = [],
     annotationRevision = 0,
-    annotationRequest = 0;
+    annotationRequest = 0,
+    annotationInFlight = null,
+    annotationRefreshAt = 0;
   let renderedTranscriptText = null,
     renderedAnnotationRevision = -1,
     selectedAnnotation = null;
@@ -830,6 +846,7 @@
       scopeIsLibrary() && selected
         ? `${context.learner}:${selected.note_id}:${selected.transcript_version}`
         : null;
+    if (key && annotationInFlight?.key === key) return;
     if (!force && annotationKey === key) return;
     const changed = annotationKey !== key;
     annotationKey = key;
@@ -839,6 +856,8 @@
       annotationRevision++;
     }
     if (!key) return;
+    annotationInFlight = { key, requestId };
+    annotationRefreshAt = Date.now() + 30000;
     try {
       const data = await request(
         api(context, `/${selected.note_id}/annotations`),
@@ -852,6 +871,9 @@
       renderTranscriptAnnotations(selected.transcript || "");
     } catch {
       /* The transcript remains readable when annotations cannot load. */
+    } finally {
+      if (annotationInFlight?.requestId === requestId)
+        annotationInFlight = null;
     }
   }
   let transcriptTimedMarks = [],
@@ -983,7 +1005,9 @@
   window.addEventListener("mnemo:notes-changed", () =>
     ensureTranscriptAnnotations(true),
   );
-  window.addEventListener("focus", () => ensureTranscriptAnnotations(true));
+  window.addEventListener("focus", () => {
+    if (Date.now() >= annotationRefreshAt) ensureTranscriptAnnotations(true);
+  });
   $("transcript-play-selection").addEventListener("pointerdown", (event) =>
     event.preventDefault(),
   );
@@ -2002,7 +2026,10 @@
     await page();
   });
   window.addEventListener("mnemo:playlist-context", reset);
-  window.addEventListener("online", sync);
+  window.addEventListener("online", () => {
+    syncRetryAt = 0;
+    sync();
+  });
   window.addEventListener("pagehide", () => {
     cancelGap();
     audio.pause();
