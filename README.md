@@ -231,21 +231,23 @@ Salvar fecha o formulário e mostra **Card criado · Ver card**, sem sair da
 história. O último baralho usado nesse fluxo é lembrado por perfil.
 A validação de duplicatas é a mesma da criação normal.
 
-Para usar a narração original no card, marque **Usar trecho da história**.
+Novos cards da transcrição abrem com **Usar trecho da história** marcado.
 O player do formulário destaca a seleção entre dois marcadores arrastáveis de
 início e fim. Arraste os marcadores no player, use as setas do teclado ou os
 botões de ajuste de 0,1 segundo. Os horários ficam visíveis, sem campos de
 digitação. Também é possível marcar a posição atual enquanto ouve.
 Histórias longas abrem com a seleção ampliada; **Ver áudio inteiro** alterna
 para a linha do tempo completa.
-**Ouvir trecho** reproduz apenas o intervalo selecionado. A posição da história
-é sugerida como início; o fim começa cinco segundos depois, limitado à duração.
+**Ouvir trecho** reproduz apenas o intervalo selecionado. O início é preenchido
+com o fim do recorte do card anterior na ordem do texto, ou zero quando não há
+card anterior com recorte nesta versão da transcrição. O fim começa cinco
+segundos depois, limitado à duração. A edição mantém os tempos já salvos.
 O intervalo só é confirmado quando você salva o card.
 
 O servidor recorta e converte o trecho para MP3, anexando-o à mídia do Anki.
 O áudio original permanece intacto, e o card conserva seu áudio mesmo após
 a exclusão da história. O trecho substitui a voz automática e o arquivo
-anexado naquele card. Sem marcar a opção, o fluxo anterior é preservado.
+anexado naquele card. Desmarque a opção para usar voz automática ou um arquivo.
 O recorte exige FFmpeg/FFprobe, incluídos na imagem Docker; em execução nativa,
 instale o pacote `ffmpeg`. Falhas e intervalos inválidos preservam o formulário
 e não criam um card incompleto. O limite de áudio do card continua em 10 MB.

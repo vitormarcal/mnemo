@@ -1183,9 +1183,20 @@
       }
       return;
     }
+    const previous = transcriptAnnotations
+      .filter(
+        (item) =>
+          item.clip &&
+          item.anchor.version === excerpt.anchor.version &&
+          item.anchor.end <= excerpt.anchor.start,
+      )
+      .sort(
+        (a, b) =>
+          b.anchor.end - a.anchor.end || b.anchor.start - a.anchor.start,
+      )[0];
     openPhraseFromStory({
       ...excerpt,
-      position: audio.currentTime,
+      position: previous?.clip.end ?? 0,
       duration: Number.isFinite(audio.duration)
         ? audio.duration
         : selected.duration,

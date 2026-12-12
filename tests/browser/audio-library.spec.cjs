@@ -569,7 +569,11 @@ for (const mobile of [false, true]) {
     await page
       .locator("#phrase-answer")
       .fill("A pequena raposa entrou na floresta.");
-    await page.locator("#generate-audio").uncheck();
+    await expect(page.locator("#story-clip-enabled")).toBeChecked();
+    await expect(page.locator("#story-clip-pin-start")).toHaveAttribute(
+      "aria-valuenow",
+      "0",
+    );
     await page.locator("#phrase-deck").selectOption(deck);
     const saved = page.waitForResponse(
       (r) =>
@@ -599,6 +603,11 @@ for (const mobile of [false, true]) {
     await select(39, transcript.length);
     await page.locator("#transcript-create-card").click();
     await expect(page.locator("#phrase-deck")).toHaveValue(deck);
+    await expect(page.locator("#story-clip-enabled")).toBeChecked();
+    await expect(page.locator("#story-clip-pin-start")).toHaveAttribute(
+      "aria-valuenow",
+      "5",
+    );
     await page.keyboard.press("Escape");
     await expect(page.locator("#playlist-transcript-text")).toBeVisible();
     await page.locator("#transcript-view-card").click();
@@ -1581,4 +1590,62 @@ test("failed progress backs off and focus does not duplicate pending annotations
   await expect.poll(() => progressRequests).toBe(3);
   expect(eventIds.size).toBe(1);
   releaseAnnotations();
+});
+
+test("new transcript cards enable story audio and start at the preceding sentence clip end", async ({
+  page,
+}) => {
+  const { base, headers } = await open(page);
+  const transcript =
+    "First sentence. Second sentence. Third sentence. Fourth sentence.";
+  const response = await page.request.post(`${base}/audio-library/upload`, {
+    headers,
+    multipart: {
+      audio: { name: "sequential.wav", mimeType: "audio/wav", buffer: wav(15) },
+      title: "Sequential story",
+      transcript,
+    },
+  });
+  const story = await response.json();
+  // Create out of text order: the nearest preceding sentence determines the start.
+  for (const [text, start, end] of [
+    ["Third sentence.", 6, 8.25],
+    ["Second sentence.", 2, 4.35],
+  ]) {
+    const offset = transcript.indexOf(text);
+    const created = await page.request.post(`${base}/phrases`, {
+      headers,
+      data: {
+        question: text,
+        answer: "Tradução.",
+        source_audio_id: story.id,
+        source_anchor: {
+          start: offset,
+          end: offset + text.length,
+          text,
+          version: story.transcript_version,
+        },
+        source_clip: { start, end },
+      },
+    });
+    expect(created.status()).toBe(201);
+  }
+  await library(page);
+  await page.locator("#playlist-transcript-toggle").click();
+  await expect(page.locator(".transcript-card-mark")).toHaveCount(2);
+  for (const [text, expected] of [
+    ["Fourth sentence.", "8.25"],
+    ["First sentence.", "0"],
+  ]) {
+    const start = transcript.indexOf(text);
+    await selectTranscript(page, start, start + text.length);
+    await page.locator("#transcript-create-card").click();
+    await expect(page.locator("#story-clip-enabled")).toBeChecked();
+    await expect(page.locator("#story-clip-pin-start")).toBeEnabled();
+    await expect(page.locator("#story-clip-pin-start")).toHaveAttribute(
+      "aria-valuenow",
+      expected,
+    );
+    await page.locator("#phrase-dialog").evaluate((dialog) => dialog.close());
+  }
 });

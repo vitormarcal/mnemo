@@ -1298,7 +1298,7 @@ clipPlayer.addEventListener("loadedmetadata", () => {
   clipBounds = saved
     ? { start, end: Math.min(duration, saved.end) }
     : {
-        start: Math.floor(start * 10) / 10,
+        start,
         end: Math.floor(Math.min(duration, start + 5) * 10) / 10 || duration,
       };
 
@@ -1371,6 +1371,8 @@ function openPhraseFromStory(story) {
     if ([...$("phrase-deck").options].some((option) => option.value === deck))
       $("phrase-deck").value = deck;
   } catch {}
+  $("story-clip-enabled").checked = true;
+  $("story-clip-enabled").dispatchEvent(new Event("change"));
   schedulePhraseCheck(0);
   $("phrase-answer").focus();
 }
